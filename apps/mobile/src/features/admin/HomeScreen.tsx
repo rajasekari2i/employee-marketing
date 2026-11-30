@@ -352,7 +352,9 @@ export function HomeScreen() {
     : 'View all';
 
   const shopsSubtitle = shopCounts
-    ? `${shopCounts.total} shops · ${shopCounts.withoutPin} without pin`
+    ? `${shopCounts.total} ${shopCounts.total === 1 ? 'shop' : 'shops'} · ${
+        shopCounts.withoutPin
+      } without pin`
     : 'View all';
 
   const beatPlansSubtitle = beatPlanCounts

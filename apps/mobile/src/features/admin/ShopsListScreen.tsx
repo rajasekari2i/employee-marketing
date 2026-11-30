@@ -439,7 +439,7 @@ export function ShopsListScreen() {
       >
         <View style={{ gap: 2 }}>
           <Text style={{ fontSize: 13, color: MUTED }}>
-            {total} shops · {noPinCount} without pin
+            {total} {total === 1 ? 'shop' : 'shops'} · {noPinCount} without pin
           </Text>
           <Text style={{ fontSize: 28, fontWeight: '700', color: INK }}>
             Shops
