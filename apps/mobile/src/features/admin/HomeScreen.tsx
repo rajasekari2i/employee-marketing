@@ -117,6 +117,11 @@ const ICON_MASTERS: IconShape[] = [
 ];
 const ICON_SALARY: IconShape[] = [{ d: 'M7 4h10M7 9h10M7 4c5 0 5 5 0 5l7 11' }];
 const ICON_REPORTS: IconShape[] = [{ d: 'M4 20V10M10 20V4M16 20v-7M22 20H2' }];
+/** The calendar-with-a-tick from `ManagerBottomNav`'s own Attendance item, so the two entrances to the same sheet look like the same thing. */
+const ICON_ATTENDANCE: IconShape[] = [
+  { rect: [3, 5, 18, 16, 2] },
+  { d: 'M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4' },
+];
 const ICON_ARROW: IconShape[] = [{ d: 'M9 6l6 6-6 6' }];
 
 interface TileProps {
@@ -352,7 +357,9 @@ export function HomeScreen() {
     : 'View all';
 
   const shopsSubtitle = shopCounts
-    ? `${shopCounts.total} shops · ${shopCounts.withoutPin} without pin`
+    ? `${shopCounts.total} ${shopCounts.total === 1 ? 'shop' : 'shops'} · ${
+        shopCounts.withoutPin
+      } without pin`
     : 'View all';
 
   const beatPlansSubtitle = beatPlanCounts
@@ -483,6 +490,25 @@ export function HomeScreen() {
             onPress={() => comingSoon('Reports')}
             subtitle="Coming soon"
             title="Reports"
+          />
+          {/*
+            Last on purpose. The grid is `flexBasis: 48%` + `flexGrow: 1`,
+            so with an odd tile count the final one stretches the full
+            width — and of the seven, the daily operational job is the one
+            that earns that slot, rather than a master-data list or the
+            "coming soon" placeholder.
+
+            `chrome: 'admin'` picks the bottom bar: the screen itself is
+            the manager's, shared rather than copied (see
+            `AdminStackParamList.AttendanceDay`).
+          */}
+          <Tile
+            icon={ICON_ATTENDANCE}
+            onPress={() =>
+              navigation.navigate('AttendanceDay', { chrome: 'admin' })
+            }
+            subtitle="Mark today's attendance"
+            title="Attendance"
           />
         </View>
 

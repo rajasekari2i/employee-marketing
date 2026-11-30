@@ -51,7 +51,20 @@ function NavItem({
   return (
     <Pressable
       onPress={onPress}
-      style={{ flex: 1, alignItems: 'center', gap: 4, paddingTop: 10 }}
+      // Centred in the bar, NOT `paddingTop: 10`. The board's 84px bar is
+      // drawn on a 390x844 iPhone frame where the lower ~34px sits under
+      // the home indicator, so top-aligning the icon+label there looks
+      // centred. On Android that area is a real inset we add BELOW the 84
+      // (`paddingBottom: bottomInset`), so copying the 10px top padding
+      // double-counted it and left a dead white band under the labels —
+      // 36dp of it on a gesture-nav device, which reads as the bar running
+      // off the bottom of the screen.
+      style={{
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+      }}
     >
       <OutlineIcon color={active ? BLUE : MUTED} shapes={icon} size={24} />
       <Text

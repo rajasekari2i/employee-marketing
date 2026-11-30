@@ -79,46 +79,65 @@ function checkRatePair(
 }
 
 /**
- * `POST /users` request body (contracts/users.md). FR-017's cross-field
- * rule: `username`/`temporaryPassword`/`mobile` are all required when
- * `role != EMPLOYEE` and all forbidden when `role == EMPLOYEE` — checked
- * via `.superRefine()` rather than Zod's own `.optional()` per-field typing,
- * since the requirement depends on the sibling `role` field.
+ * `POST /users` request body (contracts/users.md).
+ *
+ * Everything the Company Admin's "New user" form marks with a red asterisk
+ * is required HERE, not just in the form — a mandatory marking the server
+ * does not enforce is only a suggestion (same reasoning as
+ * `createShopSchema`). That is every field below except `photoFileId` and
+ * `status`, which has a default.
+ *
+ * FR-017's cross-field rule, narrowed: `username`/`temporaryPassword` are
+ * required when `role != EMPLOYEE` and forbidden when `role == EMPLOYEE`
+ * (an Employee never signs in, so a credential on that row would be a
+ * credential nobody can use). Checked via `.superRefine()` rather than
+ * per-field `.optional()` typing, since it depends on the sibling `role`.
+ *
+ * `mobile` used to be the third member of that trio and is NOT any more:
+ * it is a contact number, not a credential, and an Employee whose
+ * attendance someone has to query is exactly the person you need a phone
+ * number for. It is now required for every role, Employee included.
  */
 export const createUserSchema = z
   .object({
     name: personNameSchema,
-    email: emailSchema.optional(),
+    email: emailSchema,
     /**
-     * Aadhaar (`personal_identity`). Optional for every role — an Employee
-     * row created to carry attendance and salary may not have one on file
-     * yet, and blocking their creation on it would be the wrong trade.
-     * Stored as 12 bare digits whatever grouping was typed.
+     * Aadhaar (`personal_identity`), stored as 12 bare digits whatever
+     * grouping was typed. Required for every role — it was optional on the
+     * grounds that an Employee row may not have one on file yet, which the
+     * pilot reversed: a salary-bearing row with no identity on it is the
+     * thing they do not want created.
      */
-    personalIdentity: aadhaarSchema.optional(),
+    personalIdentity: aadhaarSchema,
     role: tenantAssignableRoleKeySchema,
     status: userStatusSchema.default('ACTIVE'),
     // From a prior POST /files/avatars upload (contracts/files.md gap #1) —
     // never a bare multipart field on this JSON endpoint.
     photoFileId: z.string().min(1).optional(),
-    monthlySalary: decimalStringSchema.optional(),
-    halfDayRate: decimalStringSchema.optional(),
-    rateEffectiveFrom: isoDateSchema.optional(),
+    monthlySalary: decimalStringSchema,
+    // Required as a PAIR on create (`checkRatePair` below still guards the
+    // update path, where both are optional): a user created with a salary
+    // but no half-day rate earns nothing in a salary run, because the run
+    // multiplies payable half-day units by the rate effective on the date.
+    halfDayRate: decimalStringSchema,
+    rateEffectiveFrom: isoDateSchema,
+    mobile: indianPhoneSchema,
     // Required only when role != EMPLOYEE (FR-017):
     username: usernameSchema.optional(),
     temporaryPassword: passwordPolicySchema.optional(),
-    mobile: indianPhoneSchema.optional(),
   })
   .superRefine((value, ctx) => {
     checkRatePair(value, ctx);
 
     const isEmployee = value.role === RoleKey.EMPLOYEE;
+    // `mobile` is deliberately not in this list — see the doc comment
+    // above. Only the two things you sign in WITH are role-gated.
     const loginFields: Array<
-      ['username' | 'temporaryPassword' | 'mobile', string | undefined]
+      ['username' | 'temporaryPassword', string | undefined]
     > = [
       ['username', value.username],
       ['temporaryPassword', value.temporaryPassword],
-      ['mobile', value.mobile],
     ];
 
     for (const [field, fieldValue] of loginFields) {

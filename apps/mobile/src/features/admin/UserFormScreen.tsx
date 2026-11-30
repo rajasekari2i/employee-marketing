@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
@@ -283,9 +283,25 @@ function errorMessageFor(error: unknown): string {
   return 'Something went wrong at our end. Try again in a moment.';
 }
 
-function FieldLabel({ children }: { children: string }) {
+/**
+ * `required` renders the mandatory asterisk. Board 4.8 draws no mandatory
+ * marking at all, so this follows the screen's own system rather than
+ * importing one: the label's own 13px/600 with the asterisk in `DANGER`,
+ * the red this form already uses for a field's error line.
+ *
+ * `accessibilityLabel` carries the word, because a lone "*" is read out as
+ * "star" (or skipped) by TalkBack.
+ */
+function FieldLabel({
+  children,
+  required = false,
+}: {
+  children: string;
+  required?: boolean;
+}) {
   return (
     <Text
+      accessibilityLabel={required ? `${children}, required` : children}
       style={{
         fontSize: 13,
         fontWeight: '600',
@@ -294,6 +310,7 @@ function FieldLabel({ children }: { children: string }) {
       }}
     >
       {children}
+      {required ? <Text style={{ color: DANGER }}> *</Text> : null}
     </Text>
   );
 }
@@ -327,9 +344,17 @@ function Group({ children }: { children: React.ReactNode }) {
   );
 }
 
-function SectionLabel({ children }: { children: string }) {
+/** `required` marks a whole section whose control carries no `FieldLabel` of its own — the role picker. */
+function SectionLabel({
+  children,
+  required = false,
+}: {
+  children: string;
+  required?: boolean;
+}) {
   return (
     <Text
+      accessibilityLabel={required ? `${children}, required` : children}
       style={{
         fontSize: 12,
         fontWeight: '700',
@@ -339,6 +364,7 @@ function SectionLabel({ children }: { children: string }) {
       }}
     >
       {children}
+      {required ? <Text style={{ color: DANGER }}> *</Text> : null}
     </Text>
   );
 }
@@ -484,6 +510,7 @@ export function UserFormScreen() {
     control,
     handleSubmit,
     setError,
+    setValue,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<UserFormValues>({
@@ -527,6 +554,32 @@ export function UserFormScreen() {
   const showCredentialFields = !isEditing && !isEmployeeRole;
 
   /**
+   * Mobile is contact detail, not a credential, so unlike the two above it
+   * does NOT follow the role — an Employee has a phone number too, and
+   * `createUserSchema` now asks for one whatever the role is. It is still
+   * create-only for the reason in that comment: `PATCH /users/:id` has no
+   * `mobile` field to send it to.
+   */
+  const showMobileField = !isEditing;
+
+  /**
+   * Every mandatory rule on this form is create-only, and this is what says
+   * so in one place: the asterisk on the label and the `rules.required` on
+   * the input both read from it, so a field can never be marked mandatory
+   * without being enforced, or enforced without being marked.
+   *
+   * Editing deliberately stays partial. `PATCH /users/:id` takes every
+   * field as optional, a user created before these rules existed may have
+   * no email or Aadhaar on file, and — the one that would actually corrupt
+   * data — a blank "Half-day rate" on the edit path means "no rate change",
+   * not "zero". Requiring it there would force a new effective-dated rate
+   * row out of every unrelated edit.
+   */
+  const mandatory = !isEditing;
+  const requiredOnCreate = (message: string): string | false =>
+    mandatory ? message : false;
+
+  /**
    * On create this follows the role, per FR-017. On edit it also stays
    * visible for an EMPLOYEE who already has a stored username — demoting
    * someone keeps their credentials dormant rather than clearing them, so
@@ -535,6 +588,24 @@ export function UserFormScreen() {
   const showUsernameField = isEditing
     ? !isEmployeeRole || Boolean(editingUser?.username)
     : !isEmployeeRole;
+
+  /**
+   * Switching a NEW user to Employee empties the two login fields it hides.
+   * Without this they keep whatever was typed before the switch (RHF keeps
+   * an unmounted field's value by design), and `createUserSchema` rejects
+   * the submit with "username must not be set when role is EMPLOYEE" —
+   * pointing at a field that is no longer on screen to fix.
+   *
+   * Create-only: on the edit path an Employee's stored username is dormant
+   * on purpose, so that restoring their old role restores the same login.
+   */
+  useEffect(() => {
+    if (isEditing || !isEmployeeRole) {
+      return;
+    }
+    setValue('username', '', { shouldValidate: false });
+    setValue('temporaryPassword', '', { shouldValidate: false });
+  }, [isEditing, isEmployeeRole, setValue]);
 
   const roleChanged = Boolean(editingUser) && role !== editingUser?.role;
   const demotingToEmployee = roleChanged && isEmployeeRole;
@@ -857,10 +928,10 @@ export function UserFormScreen() {
         </View>
 
         <Group>
-          <SectionLabel>Identity &amp; login</SectionLabel>
+          <SectionLabel>Identity</SectionLabel>
 
           <View>
-            <FieldLabel>Full name</FieldLabel>
+            <FieldLabel required>Full name</FieldLabel>
             <Controller
               control={control}
               name="name"
@@ -882,7 +953,7 @@ export function UserFormScreen() {
           </View>
 
           <View>
-            <FieldLabel>Email</FieldLabel>
+            <FieldLabel required={mandatory}>Email</FieldLabel>
             <Controller
               control={control}
               name="email"
@@ -898,60 +969,17 @@ export function UserFormScreen() {
                   value={value}
                 />
               )}
-              rules={{ validate: VALIDATE.email }}
+              rules={{
+                required: requiredOnCreate('Email is required.'),
+                validate: VALIDATE.email,
+              }}
             />
             <FieldError>{errors.email?.message}</FieldError>
           </View>
 
-          {showUsernameField || showCredentialFields ? (
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              {showUsernameField ? (
-                <View style={{ flex: 1 }}>
-                  <FieldLabel>Username</FieldLabel>
-                  <Controller
-                    control={control}
-                    name="username"
-                    render={({ field: { onBlur, onChange, value } }) => (
-                      <TextInput
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        maxLength={USERNAME_MAX_LENGTH}
-                        onBlur={onBlur}
-                        onChangeText={onChange}
-                        style={inputStyleFor(Boolean(errors.username))}
-                        testID="user-form-username"
-                        value={value}
-                      />
-                    )}
-                    rules={{ validate: VALIDATE.username }}
-                  />
-                  <FieldError>{errors.username?.message}</FieldError>
-                </View>
-              ) : null}
-              {showCredentialFields ? (
-                <View style={{ flex: 1 }}>
-                  <FieldLabel>Temp password</FieldLabel>
-                  <Controller
-                    control={control}
-                    name="temporaryPassword"
-                    render={({ field: { onBlur, onChange, value } }) => (
-                      <PasswordInput
-                        onBlur={onBlur}
-                        onChangeText={onChange}
-                        testID="user-form-temporary-password"
-                        value={value}
-                      />
-                    )}
-                  />
-                  <FieldError>{errors.temporaryPassword?.message}</FieldError>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          {showCredentialFields ? (
+          {showMobileField ? (
             <View>
-              <FieldLabel>Mobile</FieldLabel>
+              <FieldLabel required>Mobile</FieldLabel>
               <Controller
                 control={control}
                 name="mobile"
@@ -966,14 +994,17 @@ export function UserFormScreen() {
                     value={value}
                   />
                 )}
-                rules={{ validate: VALIDATE.mobile }}
+                rules={{
+                  required: requiredOnCreate('Mobile is required.'),
+                  validate: VALIDATE.mobile,
+                }}
               />
               <FieldError>{errors.mobile?.message}</FieldError>
             </View>
           ) : null}
 
           <View>
-            <FieldLabel>Aadhaar number</FieldLabel>
+            <FieldLabel required={mandatory}>Aadhaar number</FieldLabel>
             <Controller
               control={control}
               name="personalIdentity"
@@ -993,7 +1024,12 @@ export function UserFormScreen() {
                   // way to enforce "digits only" than an error message
                   // about a character the admin can already see is wrong.
                   onChangeText={(text) => onChange(formatAadhaar(text))}
-                  placeholder="1234 5678 9012"
+                  // Blanks, not a specimen number: "1234 5678 9012" is a
+                  // well-formed Aadhaar, and greyed-out text in a field
+                  // reads as a value already entered often enough that it
+                  // got queried. The underscores show the same 4-4-4
+                  // grouping without ever looking like data.
+                  placeholder="____ ____ ____"
                   placeholderTextColor={MUTED}
                   style={[
                     inputStyleFor(Boolean(errors.personalIdentity)),
@@ -1003,28 +1039,31 @@ export function UserFormScreen() {
                   value={value}
                 />
               )}
-              rules={{ validate: VALIDATE.aadhaar }}
+              rules={{
+                required: requiredOnCreate('Aadhaar number is required.'),
+                validate: VALIDATE.aadhaar,
+              }}
             />
             <FieldError>{errors.personalIdentity?.message}</FieldError>
           </View>
-
-          {isEditing && showUsernameField ? (
-            <Text style={{ fontSize: 12, color: MUTED, lineHeight: 17 }}>
-              Changing the username changes what this person signs in with —
-              their password is unaffected.
-            </Text>
-          ) : null}
-
-          {!isEditing ? (
-            <Text style={{ fontSize: 12, color: MUTED }}>
-              Plain employees don&apos;t sign in — login fields are hidden for
-              the Employee role.
-            </Text>
-          ) : null}
         </Group>
 
+        {/*
+          Role sits ABOVE the login fields, not below: which role is picked
+          decides whether those fields exist at all (an Employee never signs
+          in), and a form that asks for a username and then takes it away
+          two taps later reads as a bug. Identity above it is the part that
+          is the same whatever the role — name, email, mobile, Aadhaar.
+        */}
         <Group>
-          <SectionLabel>Role</SectionLabel>
+          {/*
+            Marked, but there is nothing to enforce: `role` is a picker that
+            opens on MARKETING_EXECUTIVE and every tap replaces it, so it
+            can never be submitted empty. The asterisk is there because the
+            field IS mandatory and the block of labels should say so
+            consistently.
+          */}
+          <SectionLabel required>Role</SectionLabel>
           <Controller
             control={control}
             name="role"
@@ -1043,6 +1082,13 @@ export function UserFormScreen() {
             )}
           />
 
+          {!isEditing ? (
+            <Text style={{ fontSize: 12, color: MUTED, lineHeight: 17 }}>
+              Plain employees don&apos;t sign in, so the login fields below are
+              hidden for the Employee role.
+            </Text>
+          ) : null}
+
           {demotingToEmployee ? (
             <Text style={{ fontSize: 12, color: MUTED, lineHeight: 17 }}>
               Employees don&apos;t sign in, so saving this stops their login.
@@ -1057,7 +1103,7 @@ export function UserFormScreen() {
               testID="user-form-role-no-login-warning"
             >
               This person has never had a login, so this role change alone
-              won&apos;t let them sign in — give them a username above, save,
+              won&apos;t let them sign in — give them a username below, save,
               then set a password under &ldquo;Password&rdquo;.
             </Text>
           ) : null}
@@ -1070,11 +1116,83 @@ export function UserFormScreen() {
           ) : null}
         </Group>
 
+        {showUsernameField || showCredentialFields ? (
+          <Group>
+            <SectionLabel>Login</SectionLabel>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              {showUsernameField ? (
+                <View style={{ flex: 1 }}>
+                  <FieldLabel required={mandatory}>Username</FieldLabel>
+                  <Controller
+                    control={control}
+                    name="username"
+                    render={({ field: { onBlur, onChange, value } }) => (
+                      <TextInput
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        maxLength={USERNAME_MAX_LENGTH}
+                        onBlur={onBlur}
+                        onChangeText={onChange}
+                        style={inputStyleFor(Boolean(errors.username))}
+                        testID="user-form-username"
+                        value={value}
+                      />
+                    )}
+                    // Role-aware rather than relying on this Controller
+                    // being unmounted: react-hook-form keeps an unmounted
+                    // field registered WITH its rules, so a bare
+                    // `required` here would block an Employee's submit
+                    // with a message under a field that isn't on screen.
+                    rules={{
+                      required:
+                        mandatory && !isEmployeeRole
+                          ? 'Username is required.'
+                          : false,
+                      validate: VALIDATE.username,
+                    }}
+                  />
+                  <FieldError>{errors.username?.message}</FieldError>
+                </View>
+              ) : null}
+              {showCredentialFields ? (
+                <View style={{ flex: 1 }}>
+                  <FieldLabel required>Temp password</FieldLabel>
+                  <Controller
+                    control={control}
+                    name="temporaryPassword"
+                    render={({ field: { onBlur, onChange, value } }) => (
+                      <PasswordInput
+                        onBlur={onBlur}
+                        onChangeText={onChange}
+                        testID="user-form-temporary-password"
+                        value={value}
+                      />
+                    )}
+                    rules={{
+                      required: showCredentialFields
+                        ? 'Temp password is required.'
+                        : false,
+                    }}
+                  />
+                  <FieldError>{errors.temporaryPassword?.message}</FieldError>
+                </View>
+              ) : null}
+            </View>
+
+            {isEditing && showUsernameField ? (
+              <Text style={{ fontSize: 12, color: MUTED, lineHeight: 17 }}>
+                Changing the username changes what this person signs in with —
+                their password is unaffected.
+              </Text>
+            ) : null}
+          </Group>
+        ) : null}
+
         <Group>
           <SectionLabel>Pay</SectionLabel>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}>
-              <FieldLabel>Monthly salary (₹)</FieldLabel>
+              <FieldLabel required={mandatory}>Monthly salary (₹)</FieldLabel>
               <Controller
                 control={control}
                 name="monthlySalary"
@@ -1091,12 +1209,15 @@ export function UserFormScreen() {
                     value={value}
                   />
                 )}
-                rules={{ validate: VALIDATE.amount }}
+                rules={{
+                  required: requiredOnCreate('Monthly salary is required.'),
+                  validate: VALIDATE.amount,
+                }}
               />
               <FieldError>{errors.monthlySalary?.message}</FieldError>
             </View>
             <View style={{ flex: 1 }}>
-              <FieldLabel>Half-day rate (₹)</FieldLabel>
+              <FieldLabel required={mandatory}>Half-day rate (₹)</FieldLabel>
               <Controller
                 control={control}
                 name="halfDayRate"
@@ -1115,7 +1236,10 @@ export function UserFormScreen() {
                     value={value}
                   />
                 )}
-                rules={{ validate: VALIDATE.amount }}
+                rules={{
+                  required: requiredOnCreate('Half-day rate is required.'),
+                  validate: VALIDATE.amount,
+                }}
               />
               <FieldError>{errors.halfDayRate?.message}</FieldError>
             </View>
@@ -1129,7 +1253,15 @@ export function UserFormScreen() {
           ) : null}
 
           <View>
-            <FieldLabel>Rate effective from</FieldLabel>
+            {/*
+              Not on the requested mandatory list, but mandatory on create
+              all the same: `createUserSchema` takes `halfDayRate` and
+              `rateEffectiveFrom` as a PAIR (a rate with no date it takes
+              effect from cannot be applied to a salary run), so making the
+              rate mandatory makes this one mandatory with it. Marked rather
+              than left to fail at Save.
+            */}
+            <FieldLabel required={mandatory}>Rate effective from</FieldLabel>
             <Controller
               control={control}
               name="rateEffectiveFrom"
@@ -1167,6 +1299,7 @@ export function UserFormScreen() {
                 </Pressable>
               )}
               rules={{
+                required: requiredOnCreate('Rate effective from is required.'),
                 // The picker can only ever emit a real `YYYY-MM-DD`
                 // (`formatDate`), so this never fires from normal use — it
                 // is here so the rule is stated alongside the others, and

@@ -211,12 +211,28 @@ function SectionLabel({ children }: { children: string }) {
   );
 }
 
-function FieldLabel({ children }: { children: string }) {
+/**
+ * Board 4.9 draws no mandatory marking at all — every label on it is plain
+ * — so `required` follows the screen's own system rather than importing one:
+ * the label's own 13px/600, with the asterisk in the `DANGER` red this
+ * screen already uses for a field's error text, and nothing else changed.
+ * `accessibilityLabel` carries the word, because a lone "*" is read out as
+ * "star" (or skipped entirely) by TalkBack.
+ */
+function FieldLabel({
+  children,
+  required = false,
+}: {
+  children: string;
+  required?: boolean;
+}) {
   return (
     <Text
+      accessibilityLabel={required ? `${children}, required` : children}
       style={{ fontSize: 13, fontWeight: '600', color: LABEL, marginBottom: 6 }}
     >
       {children}
+      {required ? <Text style={{ color: DANGER }}> *</Text> : null}
     </Text>
   );
 }
@@ -287,8 +303,12 @@ function Checkbox({
  * `path[0]` maps straight onto one.
  */
 type ShopFieldKey =
+  | 'shopCode'
+  | 'name'
   | 'ownerName'
   | 'phone'
+  | 'addressLine1'
+  | 'addressLine2'
   | 'city'
   | 'state'
   | 'postalCode'
@@ -298,12 +318,60 @@ type ShopFieldErrors = Partial<Record<ShopFieldKey, string>>;
 
 /** The runtime half of `ShopFieldKey` — used to tell a Zod issue's `path[0]` apart from a field this screen shows no inline slot for. */
 const FIELD_ERROR_KEYS: Record<ShopFieldKey, true> = {
+  shopCode: true,
+  name: true,
   ownerName: true,
   phone: true,
+  addressLine1: true,
+  addressLine2: true,
   city: true,
   state: true,
   postalCode: true,
   verificationRadiusMeters: true,
+};
+
+/**
+ * Every field the form marks with an asterisk, and the name its "required"
+ * message calls it by. One list drives both halves — the marking in the JSX
+ * reads `required` off this object, so a field can never wear the asterisk
+ * without being checked for, or be checked for without wearing it.
+ *
+ * `isActive` ("Status") is absent on purpose: it is a two-state toggle that
+ * always holds a value, so there is nothing to require. It is still marked
+ * in the UI, as requested, which costs nothing and keeps the block of
+ * labels consistent.
+ *
+ * Insertion order is the screen's reading order, so the first message a
+ * half-filled form shows belongs to its topmost empty field.
+ */
+const REQUIRED_FIELD_LABELS = {
+  shopCode: 'Shop code',
+  name: 'Shop name',
+  ownerName: 'Owner name',
+  phone: 'Phone',
+  addressLine1: 'Address line 1',
+  city: 'City',
+  state: 'State',
+  postalCode: 'PIN code',
+} as const satisfies Partial<Record<ShopFieldKey, string>>;
+
+type RequiredFieldKey = keyof typeof REQUIRED_FIELD_LABELS;
+
+/**
+ * The format rule each field carries, where it has one. `shopCode`, `name`
+ * and the two address lines are deliberately absent — they are free text
+ * (a shop code is "SRT-001", a street address has digits and commas), and
+ * the only rule they answer to is "not blank".
+ */
+const FIELD_FORMAT_TEST: Partial<
+  Record<ShopFieldKey, (value: string) => boolean>
+> = {
+  ownerName: FIELD_FORMAT_TESTS.personName,
+  phone: FIELD_FORMAT_TESTS.phone,
+  city: FIELD_FORMAT_TESTS.placeName,
+  state: FIELD_FORMAT_TESTS.placeName,
+  postalCode: FIELD_FORMAT_TESTS.postalCode,
+  verificationRadiusMeters: FIELD_FORMAT_TESTS.radiusMeters,
 };
 
 /**
@@ -331,14 +399,28 @@ function inputStyleFor(hasError: boolean) {
 }
 
 /**
- * Runs the same format rules the API enforces (`@field-sales/shared`'s
- * `FIELD_FORMAT_TESTS`) over the raw text, so the message names the field
- * and appears under it. Blank is never an error here — these are all
- * optional fields; `createShopSchema` still has the final say on submit.
+ * Two passes over the raw text, so every message names its own field and
+ * appears under it:
+ *
+ *   1. REQUIRED — every key of `REQUIRED_FIELD_LABELS` must be non-blank.
+ *      This runs in edit mode too, even though `updateShopSchema` would
+ *      accept the blank as "leave it alone": the asterisk is on the label
+ *      either way, and a form that shows a mandatory mark and then saves
+ *      without the value is lying to whoever is filling it in.
+ *   2. FORMAT — the same rules the API enforces (`@field-sales/shared`'s
+ *      `FIELD_FORMAT_TESTS`), skipped for a blank field so the "required"
+ *      message above is not overwritten by a format complaint about "".
+ *
+ * `verificationRadiusMeters` is format-only: it is genuinely optional and
+ * falls back to the company default.
  */
 function validateShopFields(values: {
+  shopCode: string;
+  name: string;
   ownerName: string;
   phone: string;
+  addressLine1: string;
+  addressLine2: string;
   city: string;
   state: string;
   postalCode: string;
@@ -351,6 +433,12 @@ function validateShopFields(values: {
   const state = values.state.trim();
   const postalCode = values.postalCode.trim();
   const radius = values.radius.trim();
+
+  for (const key of Object.keys(REQUIRED_FIELD_LABELS) as RequiredFieldKey[]) {
+    if (values[key].trim() === '') {
+      errors[key] = `${REQUIRED_FIELD_LABELS[key]} is required.`;
+    }
+  }
 
   if (ownerName && !FIELD_FORMAT_TESTS.personName(ownerName)) {
     errors.ownerName = FIELD_FORMAT_MESSAGES.personName;
@@ -451,17 +539,13 @@ export function ShopFormScreen() {
         return prev;
       }
       const trimmed = value.trim();
-      const test =
-        field === 'ownerName'
-          ? FIELD_FORMAT_TESTS.personName
-          : field === 'phone'
-            ? FIELD_FORMAT_TESTS.phone
-            : field === 'postalCode'
-              ? FIELD_FORMAT_TESTS.postalCode
-              : field === 'verificationRadiusMeters'
-                ? FIELD_FORMAT_TESTS.radiusMeters
-                : FIELD_FORMAT_TESTS.placeName;
-      if (trimmed && !test(trimmed)) {
+      // Emptying a mandatory field is not a fix — blank IS its error. Only
+      // the optional ones (the radius) clear by being cleared.
+      if (trimmed === '' && field in REQUIRED_FIELD_LABELS) {
+        return prev;
+      }
+      const test = FIELD_FORMAT_TEST[field];
+      if (trimmed && test && !test(trimmed)) {
         return prev;
       }
       const next = { ...prev };
@@ -663,13 +747,17 @@ export function ShopFormScreen() {
 
     const trimmedRadius = radius.trim();
 
-    // Format rules first, against the raw text, so each message lands under
-    // its own field. The schema parse below still runs — it owns the rules
-    // these do not cover (required fields, lengths, the location shape) and
-    // it is the same object the API validates with.
+    // Required-and-format rules first, against the raw text, so each
+    // message lands under its own field. The schema parse below still runs
+    // — it owns the rules these do not cover (lengths, the location shape)
+    // and it is the same object the API validates with.
     const formatErrors = validateShopFields({
+      shopCode,
+      name,
       ownerName,
       phone,
+      addressLine1,
+      addressLine2,
       city,
       state,
       postalCode,
@@ -925,17 +1013,24 @@ export function ShopFormScreen() {
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}>
-              <FieldLabel>Shop code</FieldLabel>
+              <FieldLabel required>Shop code</FieldLabel>
               <TextInput
                 autoCapitalize="characters"
-                onChangeText={setShopCode}
-                style={[INPUT_STYLE, { fontFamily: 'monospace' }]}
+                onChangeText={(text) => {
+                  setShopCode(text);
+                  clearFieldErrorWhenFixed('shopCode', text);
+                }}
+                style={[
+                  inputStyleFor(Boolean(fieldErrors.shopCode)),
+                  { fontFamily: 'monospace' },
+                ]}
                 testID="shop-form-code"
                 value={shopCode}
               />
+              <FieldError>{fieldErrors.shopCode}</FieldError>
             </View>
             <View style={{ flex: 1 }}>
-              <FieldLabel>Status</FieldLabel>
+              <FieldLabel required>Status</FieldLabel>
               <Pressable
                 onPress={() => setIsActive((prev) => !prev)}
                 style={[
@@ -961,17 +1056,21 @@ export function ShopFormScreen() {
             </View>
           </View>
           <View>
-            <FieldLabel>Shop name</FieldLabel>
+            <FieldLabel required>Shop name</FieldLabel>
             <TextInput
-              onChangeText={setName}
-              style={INPUT_STYLE}
+              onChangeText={(text) => {
+                setName(text);
+                clearFieldErrorWhenFixed('name', text);
+              }}
+              style={inputStyleFor(Boolean(fieldErrors.name))}
               testID="shop-form-name"
               value={name}
             />
+            <FieldError>{fieldErrors.name}</FieldError>
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1 }}>
-              <FieldLabel>Owner name</FieldLabel>
+              <FieldLabel required>Owner name</FieldLabel>
               <TextInput
                 onChangeText={(text) => {
                   setOwnerName(text);
@@ -984,7 +1083,7 @@ export function ShopFormScreen() {
               <FieldError>{fieldErrors.ownerName}</FieldError>
             </View>
             <View style={{ flex: 1 }}>
-              <FieldLabel>Phone</FieldLabel>
+              <FieldLabel required>Phone</FieldLabel>
               <TextInput
                 inputMode="tel"
                 maxLength={10}
@@ -1191,26 +1290,34 @@ export function ShopFormScreen() {
         <Group>
           <SectionLabel>Address</SectionLabel>
           <View>
-            <FieldLabel>Line 1</FieldLabel>
+            <FieldLabel required>Line 1</FieldLabel>
             <TextInput
-              onChangeText={setAddressLine1}
-              style={INPUT_STYLE}
+              onChangeText={(text) => {
+                setAddressLine1(text);
+                clearFieldErrorWhenFixed('addressLine1', text);
+              }}
+              style={inputStyleFor(Boolean(fieldErrors.addressLine1))}
               testID="shop-form-address1"
               value={addressLine1}
             />
+            <FieldError>{fieldErrors.addressLine1}</FieldError>
           </View>
           <View>
             <FieldLabel>Line 2 (optional)</FieldLabel>
             <TextInput
-              onChangeText={setAddressLine2}
-              style={INPUT_STYLE}
+              onChangeText={(text) => {
+                setAddressLine2(text);
+                clearFieldErrorWhenFixed('addressLine2', text);
+              }}
+              style={inputStyleFor(Boolean(fieldErrors.addressLine2))}
               testID="shop-form-address2"
               value={addressLine2}
             />
+            <FieldError>{fieldErrors.addressLine2}</FieldError>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <FieldLabel>City</FieldLabel>
+              <FieldLabel required>City</FieldLabel>
               <TextInput
                 onChangeText={(text) => {
                   setCity(text);
@@ -1223,7 +1330,7 @@ export function ShopFormScreen() {
               <FieldError>{fieldErrors.city}</FieldError>
             </View>
             <View style={{ flex: 1 }}>
-              <FieldLabel>State</FieldLabel>
+              <FieldLabel required>State</FieldLabel>
               <TextInput
                 onChangeText={(text) => {
                   setState(text);
@@ -1236,7 +1343,7 @@ export function ShopFormScreen() {
               <FieldError>{fieldErrors.state}</FieldError>
             </View>
             <View style={{ flex: 1 }}>
-              <FieldLabel>PIN code</FieldLabel>
+              <FieldLabel required>PIN code</FieldLabel>
               <TextInput
                 inputMode="numeric"
                 maxLength={7}

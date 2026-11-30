@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { resolveFileUrl } from '../../api/client';
@@ -10,7 +18,7 @@ import {
 
 /**
  * The shop-photos bottom sheet and its full-screen viewer, from
- * `claude design/Shop Photos UX.html` — boards "Shop photos bottom sheet"
+ * `docs/ui-design/Shop_Photos_UX.html` — boards "Shop photos bottom sheet"
  * ("Popup alternative · bottom sheet") and "Full-screen shop photo viewer".
  *
  * Every hex, radius, size and stroke width below is taken verbatim from
@@ -21,10 +29,13 @@ import {
  * exist rather than because it was skipped:
  *
  *   * **Per-photo labels** ("Storefront", "Inside the shop", "Display
- *     racks"). `ShopPhoto` has no kind/label column — those are the board's
- *     sample captions. The caption reads "Photo N of M" instead, which is
- *     true. Giving every photo the word "Storefront" would be a caption
- *     that lies.
+ *     racks"). `ShopPhoto` carries an OPTIONAL `label`, and the caption
+ *     renders it when it is there — but nothing populates it yet: there is
+ *     no label column on `shop_photos` and no field on the API's photo
+ *     shape, so today the caption always takes the fallback. Giving every
+ *     photo the word "Storefront" would be a caption that lies.
+ *     With one photo and no label the caption is simply blank — "Photo 1
+ *     of 1" tells the reader nothing they cannot see.
  *   * **A real image in the viewer's placeholder tiles.** The boards draw
  *     flat colour blocks with a picture glyph because they had no photo to
  *     show; here the actual photo is rendered in that frame, and the glyph
@@ -52,6 +63,13 @@ export interface ShopPhoto {
   /** Full size — the pager and the full-screen viewer. */
   fullUrl: string;
   createdAt: string;
+  /**
+   * The board's "Storefront" / "Inside the shop" caption. Optional because
+   * NOTHING SETS IT TODAY — `shop_photos` has no such column and the API's
+   * photo shape has no such field. It is declared so the caption below can
+   * be written once, honestly, and start working the day the column lands.
+   */
+  label?: string;
 }
 
 /** The board's "Added 12 Nov 2026". */
@@ -121,6 +139,27 @@ function PhotoFrame({
       )}
     </View>
   );
+}
+
+/**
+ * The caption on the left of the info row.
+ *
+ * The photo's own label when it has one ("Storefront" — see `ShopPhoto`,
+ * nothing sets it yet), otherwise "Photo N of M" — and that fallback only
+ * earns its place when there IS more than one photo. "Photo 1 of 1" under
+ * a single picture is a label with no information in it, so a lone
+ * unlabelled photo gets no caption and the row carries just its date.
+ */
+function captionFor(
+  photo: ShopPhoto | undefined,
+  index: number,
+  count: number,
+): string {
+  const label = photo?.label?.trim();
+  if (label) {
+    return label;
+  }
+  return count > 1 ? `Photo ${index + 1} of ${count}` : '';
 }
 
 /** A 64x64 strip thumbnail. `active` draws the board's ring. */
@@ -389,9 +428,39 @@ export function ShopPhotosSheet({
   }, [photos.length]);
 
   const current = photos[index];
-  /** Board: slide 320 wide + 10 gap, inside 20px side padding. */
-  const slideWidth = 320;
+  const { width: windowWidth } = useWindowDimensions();
+
+  /**
+   * Board: a 320-wide slide + 10 gap inside 20px side padding, on its own
+   * 390-wide frame — which leaves 40px of the NEXT photo peeking, the cue
+   * that there is more to swipe to. Those were hard-coded as 320/10, so on
+   * any device wider than 390 the slide stayed 320 and the slack piled up
+   * on the right: the photo sat 20 from the left edge and 60+ from the
+   * right, visibly off-centre.
+   *
+   * Derived from the real window width instead, so the board's proportions
+   * hold at any size:
+   *   * one photo — nothing to peek at, so it is the full content width
+   *     (`width - 20 - 20`), centred by its own padding;
+   *   * two or more — `width - 20 (left pad) - 10 (gap) - 40 (peek)`,
+   *     which is exactly 320 on the board's own 390 frame.
+   */
   const slideGap = 10;
+  const PEEK = 40;
+  const slideWidth =
+    photos.length > 1
+      ? windowWidth - 20 - slideGap - PEEK
+      : windowWidth - 20 - 20;
+  /**
+   * 4:3, the shape a phone camera actually takes. The frame used to be a
+   * flat 300 tall against a 320 slide (1.07:1); a 4:3 photo in a 1.07:1
+   * box under `cover` loses a slice off BOTH sides, which is what cut the
+   * "Shot on OnePlus" watermark in half. At 4:3 a landscape phone photo
+   * fills the frame with nothing cropped at all.
+   */
+  const photoHeight = Math.round((slideWidth * 3) / 4);
+  /** Counter badge, dots and the "Photo N of M" fallback are all meaningless for a single photo. */
+  const hasMany = photos.length > 1;
 
   return (
     <Modal
@@ -415,8 +484,17 @@ export function ShopPhotosSheet({
           left: 0,
           right: 0,
           bottom: 0,
-          height: 640 + insets.bottom,
-          paddingBottom: insets.bottom,
+          // No fixed height. It used to be a flat 640 + inset, and the
+          // pager — the only flexible child — absorbed every pixel the
+          // content did not use: ~250 of dead white between the photo and
+          // the caption, with the expand button stranded in the middle of
+          // it (that button is positioned against the SLIDE, and the slide
+          // was what got stretched). The sheet now wraps its content and
+          // only grows to the cap.
+          maxHeight: '90%',
+          // The gesture bar sits in `insets.bottom`; the 16 is the gap the
+          // thumbnail row needs above it so it is not flush against it.
+          paddingBottom: insets.bottom + 16,
           backgroundColor: '#FFFFFF',
           borderTopLeftRadius: 24,
           borderTopRightRadius: 24,
@@ -488,6 +566,10 @@ export function ShopPhotosSheet({
           contentContainerStyle={{ paddingHorizontal: 20, gap: slideGap }}
           decelerationRate="fast"
           horizontal
+          // Load-bearing: a ScrollView in a column flex parent grows to
+          // fill it, which is half of why the sheet had a void in it. Its
+          // height is the slide's height, nothing more.
+          style={{ flexGrow: 0 }}
           onMomentumScrollEnd={(event) => {
             // Keep the dots and the caption in step with a swipe, not only
             // with a thumbnail tap.
@@ -507,30 +589,44 @@ export function ShopPhotosSheet({
           snapToInterval={slideWidth + slideGap}
         >
           {photos.map((photo, i) => (
-            <View key={photo.id} style={{ width: slideWidth }}>
+            // The explicit height is what anchors the two overlays below.
+            // Without it the slide took its height from the flex parent
+            // rather than from the photo, and `bottom: 10` put the expand
+            // button 10 above the BOTTOM OF THE SHEET instead of 10 above
+            // the bottom of the picture.
+            <View
+              key={photo.id}
+              style={{ width: slideWidth, height: photoHeight }}
+            >
               <PhotoFrame
                 background="#CBD5E1"
-                height={300}
+                height={photoHeight}
                 radius={16}
                 uri={resolveFileUrl(photo.fullUrl)}
               />
-              <View
-                style={{
-                  position: 'absolute',
-                  top: 12,
-                  right: 12,
-                  paddingVertical: 4,
-                  paddingHorizontal: 10,
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(17, 24, 39, 0.75)',
-                }}
-              >
-                <Text
-                  style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}
+              {hasMany ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 12,
+                    right: 12,
+                    paddingVertical: 4,
+                    paddingHorizontal: 10,
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(17, 24, 39, 0.75)',
+                  }}
                 >
-                  {i + 1} / {photos.length}
-                </Text>
-              </View>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '700',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    {i + 1} / {photos.length}
+                  </Text>
+                </View>
+              ) : null}
               <Pressable
                 accessibilityLabel="View full screen"
                 onPress={() => {
@@ -561,31 +657,37 @@ export function ShopPhotosSheet({
           ))}
         </ScrollView>
 
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'center',
-            gap: 6,
-            paddingTop: 14,
-            paddingBottom: 6,
-          }}
-        >
-          {photos.map((photo, i) => (
-            <View
-              key={photo.id}
-              style={{
-                width: i === index ? 18 : 6,
-                height: 6,
-                borderRadius: 999,
-                backgroundColor: i === index ? '#1D4ED8' : '#CBD5E1',
-              }}
-            />
-          ))}
-        </View>
+        {/* One photo has nothing to page between, so there is no page to indicate. */}
+        {hasMany ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'center',
+              gap: 6,
+              paddingTop: 14,
+              paddingBottom: 6,
+            }}
+          >
+            {photos.map((photo, i) => (
+              <View
+                key={photo.id}
+                style={{
+                  width: i === index ? 18 : 6,
+                  height: 6,
+                  borderRadius: 999,
+                  backgroundColor: i === index ? '#1D4ED8' : '#CBD5E1',
+                }}
+              />
+            ))}
+          </View>
+        ) : null}
 
         <View
           style={{
-            paddingTop: 6,
+            // 6 under the dots (they already carry the other 14 from the
+            // photo). With the dots gone the caption takes the full 14
+            // itself, so the gap below the photo is the same either way.
+            paddingTop: hasMany ? 6 : 14,
             paddingHorizontal: 20,
             flexDirection: 'row',
             justifyContent: 'space-between',
@@ -593,7 +695,7 @@ export function ShopPhotosSheet({
           }}
         >
           <Text style={{ fontSize: 15, fontWeight: '700', color: '#111827' }}>
-            Photo {index + 1} of {photos.length}
+            {captionFor(current, index, photos.length)}
           </Text>
           <Text style={{ fontSize: 13, color: '#4B5563' }}>
             {current ? formatAddedOn(current.createdAt) : ''}
@@ -699,12 +801,17 @@ export function ShopPhotoPill({
           ? `View ${count} ${count === 1 ? 'photo' : 'photos'} of ${shopName}`
           : 'Add shop photos'
       }
-      hitSlop={4}
+      // The 44px tap target is spent on `hitSlop`, not on layout. As real
+      // height + padding it made the card's bottom row 44 tall against the
+      // board's 32 pill, which both stretched the card past its drawn
+      // height and pushed the pill's right edge 8px inside the "No pin"
+      // chip above it — two things on the same trailing edge, not lined up.
+      // hitSlop overhangs instead, so the row is the pill and the touch
+      // target is still 44x48.
+      hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
       onPress={onPress}
       style={{
         flexShrink: 0,
-        height: 44,
-        paddingHorizontal: 8,
         justifyContent: 'center',
       }}
       testID={hasPhotos ? 'shop-photo-pill' : 'shop-photo-pill-empty'}
