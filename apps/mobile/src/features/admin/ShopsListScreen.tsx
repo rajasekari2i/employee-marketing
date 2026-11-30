@@ -12,6 +12,7 @@ import {
   FlatList,
   Modal,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
@@ -471,7 +472,22 @@ export function ShopsListScreen() {
           />
         </View>
 
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        {/*
+          Board "Shops" draws these four chips as a clipped strip
+          (`overflow: hidden`). Four fixed-width chips already come within a
+          few px of 390, and "All beats" grows to whatever the chosen plan
+          is called ("Anna Nagar North"), at which point the row ran off the
+          right edge with "Inactive" half-drawn and no way to reach it.
+          Scrolling is what the board's clip implies on a real device.
+        */}
+        <ScrollView
+          contentContainerStyle={{ gap: 8, paddingRight: 20 }}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          // Chips are 36 tall; without this the ScrollView claims the
+          // remaining vertical space of the header instead.
+          style={{ flexGrow: 0, marginHorizontal: -20, paddingHorizontal: 20 }}
+        >
           <Pressable
             onPress={() => setBeatPlanPickerOpen(true)}
             style={{
@@ -541,7 +557,7 @@ export function ShopsListScreen() {
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
       </View>
 
       {loading && items.length === 0 ? (
@@ -595,9 +611,15 @@ export function ShopsListScreen() {
                   borderWidth: selected ? 2 : 1,
                   borderColor: selected ? BLUE : BORDER,
                   borderRadius: 16,
-                  padding: 14,
+                  // Board "Shops": `.card { padding: 12px 14px }` — 12
+                  // vertical, 14 horizontal, not 14 all round.
+                  paddingVertical: 12,
+                  paddingHorizontal: 14,
                   gap: 5,
-                  marginBottom: 10,
+                  // NO marginBottom. The list already separates rows with
+                  // `contentContainerStyle.gap: 10`, which is the board's
+                  // own `main { gap: 10px }` — a margin here stacked on top
+                  // of it and double-spaced the whole list to 20.
                 }}
                 testID={`shops-list-row-${item.id}`}
               >

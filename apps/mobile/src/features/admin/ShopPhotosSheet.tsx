@@ -699,12 +699,17 @@ export function ShopPhotoPill({
           ? `View ${count} ${count === 1 ? 'photo' : 'photos'} of ${shopName}`
           : 'Add shop photos'
       }
-      hitSlop={4}
+      // The 44px tap target is spent on `hitSlop`, not on layout. As real
+      // height + padding it made the card's bottom row 44 tall against the
+      // board's 32 pill, which both stretched the card past its drawn
+      // height and pushed the pill's right edge 8px inside the "No pin"
+      // chip above it — two things on the same trailing edge, not lined up.
+      // hitSlop overhangs instead, so the row is the pill and the touch
+      // target is still 44x48.
+      hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
       onPress={onPress}
       style={{
         flexShrink: 0,
-        height: 44,
-        paddingHorizontal: 8,
         justifyContent: 'center',
       }}
       testID={hasPhotos ? 'shop-photo-pill' : 'shop-photo-pill-empty'}

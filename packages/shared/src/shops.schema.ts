@@ -48,13 +48,32 @@ const shopFieldsSchema = {
   // 0011" with the same sentence the form shows. `addressLine1/2` stay
   // free-text on purpose — a street address legitimately contains digits,
   // `/`, `,` and `-`.
-  ownerName: personNameSchema.optional(),
-  phone: indianPhoneSchema.optional(),
-  addressLine1: z.string().min(1).max(200).optional(),
+  //
+  // Six of the seven are REQUIRED on create. `ShopFormScreen` marks each of
+  // them with a red asterisk, and this is what makes that mark true rather
+  // than decorative: a mandatory marking the server does not enforce is
+  // just a suggestion, and the next door onto the same row (a script, a
+  // retry, a future screen) would quietly create the half-filled shop
+  // anyway.
+  //
+  // `addressLine2` is the exception and stays optional: plenty of real
+  // addresses are one line, and requiring a second would be answered with
+  // a full stop typed to get past it.
+  //
+  // `verificationRadiusMeters` and `location` stay optional too — the
+  // radius falls back to the company default, and a shop is allowed to
+  // exist with no pin until its first outcome (shop-pin lifecycle).
+  //
+  // NOTE this is create-only. `updateShopSchema` below re-applies
+  // `.optional()` to every one of them, because PATCH is a partial update:
+  // "absent" there means "leave it alone", not "clear it".
+  ownerName: personNameSchema,
+  phone: indianPhoneSchema,
+  addressLine1: z.string().min(1).max(200),
   addressLine2: z.string().min(1).max(200).optional(),
-  city: placeNameSchema.optional(),
-  state: placeNameSchema.optional(),
-  postalCode: indianPostalCodeSchema.optional(),
+  city: placeNameSchema,
+  state: placeNameSchema,
+  postalCode: indianPostalCodeSchema,
   verificationRadiusMeters: radiusMetersSchema.optional(),
   location: shopLocationSchema.optional(),
 };
@@ -69,13 +88,17 @@ export const updateShopSchema = z.object({
   shopCode: shopFieldsSchema.shopCode.optional(),
   name: shopFieldsSchema.name.optional(),
   isActive: z.boolean().optional(),
-  ownerName: shopFieldsSchema.ownerName,
-  phone: shopFieldsSchema.phone,
-  addressLine1: shopFieldsSchema.addressLine1,
+  // `.optional()` is spelled out here rather than inherited: these are
+  // required on create (see above), and a PATCH that omits one means
+  // "unchanged". Dropping the `.optional()` would make every partial edit
+  // a 400.
+  ownerName: shopFieldsSchema.ownerName.optional(),
+  phone: shopFieldsSchema.phone.optional(),
+  addressLine1: shopFieldsSchema.addressLine1.optional(),
   addressLine2: shopFieldsSchema.addressLine2,
-  city: shopFieldsSchema.city,
-  state: shopFieldsSchema.state,
-  postalCode: shopFieldsSchema.postalCode,
+  city: shopFieldsSchema.city.optional(),
+  state: shopFieldsSchema.state.optional(),
+  postalCode: shopFieldsSchema.postalCode.optional(),
   verificationRadiusMeters: shopFieldsSchema.verificationRadiusMeters,
   location: shopFieldsSchema.location,
 });
