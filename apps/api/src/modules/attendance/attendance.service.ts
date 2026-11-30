@@ -77,9 +77,13 @@ const DEFAULT_PAYABLE: Record<Status, number> = {
  * and its own versioning rules.
  *
  * **Company-scoped, with no per-user narrowing, and that is correct**
- * (FR-050): a manager records attendance for every member of staff. The RLS
- * migration carries the same note, because every other tenant policy in this
- * repo warns that company scope is not enough — here it is.
+ * (FR-050): whoever is on the door — a Manager, or a Company Admin covering
+ * for one — records attendance for every member of staff. The RLS migration
+ * carries the same note, because every other tenant policy in this repo
+ * warns that company scope is not enough — here it is.
+ *
+ * Which is why opening these routes to `COMPANY_ADMIN` needed no change
+ * here: there was never a manager-shaped filter to widen.
  */
 @Injectable()
 export class AttendanceService {
@@ -199,7 +203,7 @@ export class AttendanceService {
    */
   async record(
     companyId: string,
-    managerId: string,
+    recordedById: string,
     input: RecordAttendanceInput,
   ): Promise<RecordAttendanceResult> {
     const tx = await this.scopeToCaller(companyId);
@@ -284,7 +288,7 @@ export class AttendanceService {
           version,
           isActive: true,
           changeReason: input.changeReason ?? null,
-          recordedBy: managerId,
+          recordedBy: recordedById,
         },
         select: { id: true },
       });

@@ -29,13 +29,22 @@ class RecordAttendanceDto extends createZodDto(recordAttendanceSchema) {}
  * 010-manager-app / contracts/manager-app.md. Boards 3.7 and 3.8.
  *
  * Unlike the visits, assignments and reports controllers — which each hold
- * executive routes and gained a manager one beside them — this controller
- * is manager-only throughout, so the role sits at class level.
+ * executive routes and gained a manager one beside them — every route here
+ * is open to the same two roles, so they sit at class level.
+ *
+ * `COMPANY_ADMIN` alongside `MANAGER`: recording attendance was a manager-
+ * only door, which left a company with no manager on duty — or a company
+ * admin covering for one — unable to mark anybody in. Nothing below the
+ * controller needed widening for it: `AttendanceService` is company-scoped
+ * with no per-user narrowing (FR-050), its roster is already "every ACTIVE
+ * user except the System Admin" (Company Admins included, FR-040), and
+ * every row records its own author, so an admin-recorded entry is exactly
+ * as traceable as a manager's.
  */
 @ApiTags('attendance')
 @Controller('attendance')
 @UseGuards(RolesGuard)
-@Roles('MANAGER')
+@Roles('MANAGER', 'COMPANY_ADMIN')
 export class AttendanceController {
   constructor(private readonly attendanceService: AttendanceService) {}
 
@@ -65,7 +74,7 @@ export class AttendanceController {
   ) {
     return this.attendanceService.record(
       this.requireCompanyId(request),
-      this.requireManagerId(request),
+      this.requireActorId(request),
       body,
     );
   }
@@ -82,15 +91,15 @@ export class AttendanceController {
     return companyId;
   }
 
-  /** The acting manager, recorded on every attendance row. */
-  private requireManagerId(request: AuthenticatedRequest): string {
-    const managerId = request.user?.sub;
-    if (!managerId) {
+  /** Whoever is recording — Manager or Company Admin. Stored on every attendance row as its author. */
+  private requireActorId(request: AuthenticatedRequest): string {
+    const actorId = request.user?.sub;
+    if (!actorId) {
       throw new AppError(
         'FORBIDDEN_ROLE',
         'This action requires a signed-in user.',
       );
     }
-    return managerId;
+    return actorId;
   }
 }

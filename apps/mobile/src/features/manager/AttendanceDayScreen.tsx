@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   ActivityIndicator,
@@ -11,12 +16,16 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { apiRequest } from '../../api/client';
+import { AdminBottomNav } from '../../components/AdminBottomNav';
 import { ManagerBottomNav } from '../../components/ManagerBottomNav';
 import {
   OutlineIcon,
   type IconShape,
 } from '../../components/icons/OutlineIcon';
-import type { ManagerStackParamList } from '../../navigation/RootNavigator';
+import type {
+  AdminStackParamList,
+  ManagerStackParamList,
+} from '../../navigation/RootNavigator';
 import {
   ATT_ABSENT_BG,
   ATT_ABSENT_FG,
@@ -83,12 +92,34 @@ interface DaySheet {
   }>;
 }
 
+/**
+ * Both stacks register this screen (`RootNavigator`), so its navigation is
+ * typed against both param lists at once. The intersection is honest rather
+ * than clever: `AttendanceDay`/`AttendanceSession`/`Profile` are declared
+ * identically in each, and the rest is the union of the two sets of
+ * destinations — exactly what this component can reach, with which ones are
+ * live decided by `chrome` below. A cast between the two prop types would
+ * have said the same thing with none of the checking.
+ */
+type AttendanceStackParamList = ManagerStackParamList & AdminStackParamList;
+
 export function AttendanceDayScreen() {
   const insets = useSafeAreaInsets();
   const navigation =
     useNavigation<
-      NativeStackNavigationProp<ManagerStackParamList, 'AttendanceDay'>
+      NativeStackNavigationProp<AttendanceStackParamList, 'AttendanceDay'>
     >();
+  const route =
+    useRoute<RouteProp<AttendanceStackParamList, 'AttendanceDay'>>();
+  /**
+   * The sheet is identical for a Manager and a Company Admin — same roster,
+   * same cells, same rules, because `GET /attendance` is company-scoped with
+   * no per-role narrowing. Only the bar at the bottom differs, and it has to
+   * match the stack this screen was actually pushed onto: a Manager's
+   * "Reports"/"Visits" routes do not exist in the admin navigator, so
+   * rendering that bar there would throw on the first tap.
+   */
+  const chrome = route.params?.chrome ?? 'manager';
 
   const [date, setDate] = useState<string | null>(null);
   const [data, setData] = useState<DaySheet | null>(null);
@@ -328,13 +359,27 @@ export function AttendanceDayScreen() {
         ) : null}
       </ScrollView>
 
-      <ManagerBottomNav
-        active="Attendance"
-        bottomInset={insets.bottom}
-        onAttendancePress={() => undefined}
-        onReportsPress={() => navigation.navigate('PreviousDayReport')}
-        onVisitsPress={() => navigation.navigate('ManagerVisits', {})}
-      />
+      {chrome === 'admin' ? (
+        // `active={null}` and Home-is-goBack: the convention every admin
+        // screen that is not one of the bar's own four tabs already follows
+        // (see `UsersListScreen`).
+        <AdminBottomNav
+          active={null}
+          bottomInset={insets.bottom}
+          onBeatsPress={() => navigation.navigate('BeatPlansList')}
+          onHomePress={() => navigation.goBack()}
+          onShopsPress={() => navigation.navigate('ShopsList')}
+          onVisitsPress={() => navigation.navigate('AdminVisits', {})}
+        />
+      ) : (
+        <ManagerBottomNav
+          active="Attendance"
+          bottomInset={insets.bottom}
+          onAttendancePress={() => undefined}
+          onReportsPress={() => navigation.navigate('PreviousDayReport')}
+          onVisitsPress={() => navigation.navigate('ManagerVisits', {})}
+        />
+      )}
     </View>
   );
 }

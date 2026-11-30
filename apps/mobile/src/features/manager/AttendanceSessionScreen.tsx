@@ -20,6 +20,10 @@ import {
   OutlineIcon,
   type IconShape,
 } from '../../components/icons/OutlineIcon';
+// Typed against the manager's list only, and that is enough: the admin
+// stack declares `AttendanceSession` with the identical param shape, and
+// this screen never navigates anywhere — it only `goBack()`s. Same reuse
+// the three shared visit screens rely on.
 import type { ManagerStackParamList } from '../../navigation/RootNavigator';
 import { latenessLabel, statusLabel, type Cell } from './AttendanceDayScreen';
 import { BG, BLUE, BORDER, DANGER, INK, LABEL, MUTED } from './managerDesign';

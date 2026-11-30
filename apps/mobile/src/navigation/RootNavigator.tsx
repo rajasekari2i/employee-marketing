@@ -168,7 +168,31 @@ export type AdminStackParamList = {
   OrderVisit: { visitId: string };
   NoOrderVisit: { visitId: string };
   OutOfRangeVisit: { visitId: string };
+  /**
+   * Boards 3.7 and 3.8, reached from the Home grid's "Attendance" tile.
+   * The SAME two components the manager stack registers, under the same
+   * route names and param shapes — the same reuse the three visit screens
+   * above already rely on, and for the same reason: recording attendance is
+   * one job with one sheet, and `GET/POST /attendance` is company-scoped
+   * with no per-role narrowing, so a Company Admin sees exactly what a
+   * Manager sees.
+   *
+   * `chrome` is the one thing that cannot be shared: the bar at the bottom
+   * has to offer the destinations of the stack the screen is actually on,
+   * or every tap on it throws. It is optional and defaults to the manager
+   * bar, so the manager call sites pass nothing.
+   */
+  AttendanceDay: { chrome?: AttendanceChrome } | undefined;
+  AttendanceSession: {
+    userId: string;
+    name: string;
+    businessDate: string;
+    session: 'MORNING' | 'EVENING';
+  };
 };
+
+/** Which app's bottom bar `AttendanceDayScreen` should wear — see `AdminStackParamList.AttendanceDay`. */
+export type AttendanceChrome = 'manager' | 'admin';
 
 /** 005-executive-dashboard, PRD §4 screen 1.3. The executive's only built destination so far; the bottom bar's other two tabs are rendered but not yet navigable. */
 export type ExecutiveStackParamList = {
@@ -238,8 +262,13 @@ export type ManagerStackParamList = {
   OutOfRangeVisit: { visitId: string };
   /** Board 3.2. */
   AddShopToToday: undefined;
-  /** Board 3.7. */
-  AttendanceDay: undefined;
+  /**
+   * Board 3.7. The param is optional and the manager never passes it —
+   * it exists so this entry and `AdminStackParamList`'s are the SAME type,
+   * which is what lets `AttendanceDayScreen` type its navigation against
+   * both lists at once instead of casting between them.
+   */
+  AttendanceDay: { chrome?: AttendanceChrome } | undefined;
   /** Board 3.8. */
   AttendanceSession: {
     userId: string;
@@ -383,6 +412,16 @@ function AdminNavigator() {
       <AdminStack.Screen
         name="NoOrderVisit"
         component={NoOrderVisitScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="AttendanceDay"
+        component={AttendanceDayScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="AttendanceSession"
+        component={AttendanceSessionScreen}
         options={{ headerShown: false }}
       />
       <AdminStack.Screen
