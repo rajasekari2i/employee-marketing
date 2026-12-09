@@ -25,6 +25,7 @@ import {
 } from '../../components/icons/OutlineIcon';
 import type { AdminStackParamList } from '../../navigation/RootNavigator';
 import { BG, BLUE, BORDER, INK, LABEL, MUTED } from './adminDesign';
+import { formatAmount, formatUnits } from './salaryFormat';
 
 /**
  * One employee's month (012-monthly-salary-run, US3).
@@ -88,21 +89,33 @@ interface LineDetail {
     latenessFlag: string;
   }>;
   unmarkedSessions: Array<{ businessDate: string; session: string }>;
+  /** 013-salary-advances. `0.00` when this employee took no advance. */
+  advanceDeducted: string;
+  netAmount: string;
+  /** True on a DRAFT: nothing is recovered yet, so the figure is a forecast. */
+  advancesAreProjected: boolean;
+  /** The month at full pay, and the two deductions that bring it to `amount`. */
+  fullMonthAmount: string;
+  unpaidLeaveAmount: string;
+  unpaidLeaveUnits: string;
+  unmarkedAmount: string;
+  unmarkedUnits: string;
+  /** Dates with no attendance row at all. */
+  unrecordedDays: string[];
+  /** Unpaid sessions collapsed per day — both sessions become one full-day entry. */
+  unpaidDays: Array<{
+    businessDate: string;
+    span: 'FULL' | 'MORNING' | 'EVENING';
+    statuses: string[];
+  }>;
+  /** The advances this run recovered, itemised. */
+  advancesCollected: Array<{
+    advanceId: string;
+    advanceDate: string;
+    amount: string;
+    note: string | null;
+  }>;
   payslipUrl: string;
-}
-
-function formatAmount(decimalString: string): string {
-  const whole = decimalString.split('.')[0] ?? '0';
-  const negative = whole.startsWith('-');
-  const digits = negative ? whole.slice(1) : whole;
-  if (digits.length <= 3) return `${negative ? '-' : ''}₹${digits}`;
-  const last3 = digits.slice(-3);
-  const rest = digits.slice(0, -3);
-  return `${negative ? '-' : ''}₹${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${last3}`;
-}
-
-function formatUnits(value: string): string {
-  return value.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
 
 const SESSION_LABEL: Record<string, string> = {
@@ -167,12 +180,14 @@ function Row({
   left,
   right,
   rightColor,
-  last,
+  // Optional since 013-salary-advances: the salary-calculation rows are
+  // conditional, so which one is last is not knowable at the call site.
+  last = false,
 }: {
   left: string;
   right: string;
   rightColor?: string;
-  last: boolean;
+  last?: boolean;
 }) {
   return (
     <View
@@ -393,6 +408,63 @@ export function SalaryEmployeeDetailScreen() {
               </Text>
             </View>
 
+            {/*
+              The salary calculation, read top to bottom as a subtraction —
+              the same five lines the payslip prints, so the document an
+              employee holds and the screen an admin defends it from cannot
+              say different things (FR-041).
+
+              `Earned` is the run's own stored amount, i.e. board 4.13's
+              gross. It is kept visible rather than folded away so the two
+              screens reconcile line by line.
+            */}
+            <Section title="Salary calculation">
+              <Row
+                left={`Total salary for ${detail.period.label}`}
+                right={formatAmount(detail.fullMonthAmount)}
+              />
+              {detail.unpaidLeaveAmount !== '0.00' ? (
+                <Row
+                  left={`Less unpaid leave and absence · ${formatUnits(detail.unpaidLeaveUnits)} half-days`}
+                  right={`−${formatAmount(detail.unpaidLeaveAmount)}`}
+                  rightColor={NOTICE_FG}
+                />
+              ) : null}
+              {/* Its own line, never folded into the one above: "you were
+                  away" and "nobody recorded whether you were" are different
+                  claims, and only one is about the employee. */}
+              {detail.unmarkedAmount !== '0.00' ? (
+                <Row
+                  left={`Less sessions not marked · ${formatUnits(detail.unmarkedUnits)} half-days`}
+                  right={`−${formatAmount(detail.unmarkedAmount)}`}
+                  rightColor={NOTICE_FG}
+                />
+              ) : null}
+              {/* Suppressed when nothing was deducted above it — for an
+                  employee present every session it repeats the full-month
+                  figure, and the subtraction it belongs to has no terms. */}
+              {detail.unpaidLeaveAmount !== '0.00' ||
+              detail.unmarkedAmount !== '0.00' ? (
+                <Row left="Earned" right={formatAmount(detail.amount)} />
+              ) : null}
+              {detail.advanceDeducted !== '0.00' ? (
+                <Row
+                  left="Less advance collected"
+                  right={`−${formatAmount(detail.advanceDeducted)}`}
+                  rightColor={NOTICE_FG}
+                />
+              ) : null}
+              <Row
+                last
+                left="Salary to pay"
+                right={formatAmount(detail.netAmount)}
+              />
+              {detail.advanceDeducted !== '0.00' &&
+              detail.advancesAreProjected ? (
+                <Empty text="Advance recovery is provisional until the month is finalised." />
+              ) : null}
+            </Section>
+
             {/* FR-037: the rate ranges, summing to the total. */}
             <Section title="How this was worked out">
               {detail.breakdown.map((entry, index) => (
@@ -414,17 +486,21 @@ export function SalaryEmployeeDetailScreen() {
               ))}
             </Section>
 
-            {/* FR-034. */}
-            <Section title="Unpaid sessions">
-              {detail.unpaidSessions.length === 0 ? (
+            {/* FR-034, one line per DAY. Two rows saying MORNING ABSENT and
+                EVENING ABSENT describe one fact — the person was away that
+                day — and a month of paired lines buries it. */}
+            <Section title="Unpaid leave and absence">
+              {detail.unpaidDays.length === 0 ? (
                 <Empty text="None — every marked session was payable." />
               ) : (
-                detail.unpaidSessions.map((row, index) => (
+                detail.unpaidDays.map((day, index) => (
                   <Row
-                    key={`${row.businessDate}-${row.session}`}
-                    last={index === detail.unpaidSessions.length - 1}
-                    left={`${row.businessDate} · ${SESSION_LABEL[row.session] ?? row.session}`}
-                    right={STATUS_LABEL[row.status] ?? row.status}
+                    key={day.businessDate}
+                    last={index === detail.unpaidDays.length - 1}
+                    left={`${day.businessDate} · ${day.span === 'FULL' ? 'full day' : `${SESSION_LABEL[day.span] ?? day.span} half day`}`}
+                    right={day.statuses
+                      .map((status) => STATUS_LABEL[status] ?? status)
+                      .join(', ')}
                     rightColor={NOTICE_FG}
                   />
                 ))
@@ -451,21 +527,52 @@ export function SalaryEmployeeDetailScreen() {
 
             {/* FR-038: listed, never invisible — a forgotten session costs
                 money and must be visible where the money is explained. */}
-            <Section title="Not marked">
-              {detail.unmarkedSessions.length === 0 ? (
+            <Section title="Sessions not marked">
+              {detail.unmarkedSessions.length === 0 &&
+              detail.unrecordedDays.length === 0 ? (
                 <Empty text="Every session this month was marked." />
               ) : (
-                detail.unmarkedSessions.map((row, index) => (
-                  <Row
-                    key={`${row.businessDate}-${row.session}`}
-                    last={index === detail.unmarkedSessions.length - 1}
-                    left={`${row.businessDate} · ${SESSION_LABEL[row.session] ?? row.session}`}
-                    right="counts as unpaid"
-                    rightColor={NOTICE_FG}
-                  />
-                ))
+                <>
+                  {/* Whole days nobody opened the sheet on. Without these the
+                      deduction above would charge for sessions this list said
+                      did not exist. */}
+                  {detail.unrecordedDays.length > 0 ? (
+                    <Row
+                      last={detail.unmarkedSessions.length === 0}
+                      left={`${detail.unrecordedDays.length} ${detail.unrecordedDays.length === 1 ? 'day' : 'days'} with no attendance recorded`}
+                      right={detail.unrecordedDays.join(', ')}
+                      rightColor={NOTICE_FG}
+                    />
+                  ) : null}
+                  {detail.unmarkedSessions.map((row, index) => (
+                    <Row
+                      key={`${row.businessDate}-${row.session}`}
+                      last={index === detail.unmarkedSessions.length - 1}
+                      left={`${row.businessDate} · ${SESSION_LABEL[row.session] ?? row.session}`}
+                      right="counts as unpaid"
+                      rightColor={NOTICE_FG}
+                    />
+                  ))}
+                </>
               )}
             </Section>
+
+            {/* FR-ADV-032: itemised the same way late arrivals are — which
+                day, how much — because "₹6,000 was taken off your pay" is a
+                claim an employee is entitled to see the working for. */}
+            {detail.advancesCollected.length > 0 ? (
+              <Section title="Advances collected">
+                {detail.advancesCollected.map((item, index) => (
+                  <Row
+                    key={item.advanceId}
+                    last={index === detail.advancesCollected.length - 1}
+                    left={item.advanceDate}
+                    right={formatAmount(item.amount)}
+                    rightColor={NOTICE_FG}
+                  />
+                ))}
+              </Section>
+            ) : null}
 
             {/* FR-036 + FR-018. The statement is LOAD-BEARING: this is where
                 an admin would otherwise infer a deduction from seeing a

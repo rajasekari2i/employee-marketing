@@ -86,6 +86,7 @@ Release 1 gives each user exactly one role inside one company.
 - Two attendance sessions (morning, evening) per employee per local business day, with Present / Absent / Leave / Holiday / Weekly Off, actual time for Present, and derived On Time / One Hour Delay / Two Hour Delay.
 - Amendments to attendance create an audited change, never a silent overwrite.
 - Monthly gross salary from payable half-day units × the half-day rate in force on each date.
+- **Salary advances**: money paid to an employee ahead of payday, recorded by the Company Admin against a balance, and recovered from that month's salary run. Added in release 1 by slice `013-salary-advances`; see BR-32/BR-33 and BUS-23/BUS-24.
 
 **Reporting**
 - Previous-day beat execution report with assigned, visited, pending, order, no-order and out-of-range counts.
@@ -101,7 +102,7 @@ Release 1 gives each user exactly one role inside one company.
 ### 4.2 Out of scope for release 1
 
 - Continuous or background location tracking.
-- Payroll statutory deductions, payslips, bank payments, accounting integration.
+- Payroll **statutory** deductions (PF, ESI, tax), bank payments, accounting integration. Note this excludes salary advances, which ARE in scope (§4.1) — an advance is money the company already handed over, not a statutory withholding.
 - Inventory, invoicing, dispatch, collections, returns, credit control.
 - Route optimisation and territory planning.
 - Biometric attendance.
@@ -145,6 +146,8 @@ Release 1 gives each user exactly one role inside one company.
 | BR-29 | Sensitive business events and master-data changes shall be auditable | Must |
 | BR-30 | Users shall change their own password and photo; name and email stay with the Company Admin | Must |
 | BR-31 | Deactivating a user shall stop new activity without deleting history | Must |
+| BR-32 | A Company Admin shall record a salary advance against an employee, seeing what that employee has already drawn before deciding | Must |
+| BR-33 | An advance shall be recovered from the salary run for its month, capped at what that month earned, with any shortfall carried forward | Must |
 
 ---
 
@@ -174,6 +177,8 @@ Release 1 gives each user exactly one role inside one company.
 | BUS-20 | Managers record attendance without Company Admin involvement; visibility stays role-controlled and audited. |
 | BUS-21 | Deactivation blocks new activity and keeps all history. |
 | BUS-22 | Every command API is idempotent: a retry with the same idempotency key must not create a second record. |
+| BUS-23 | An advance's outstanding balance is its amount less what has been recovered. Recovery is recorded as its own entry; neither the advance nor a finalised run's figures are ever rewritten. |
+| BUS-24 | An advance above the available balance is permitted, but only with an explicit acknowledgement and a recorded reason. It is flagged for review, never blocked. |
 
 ---
 

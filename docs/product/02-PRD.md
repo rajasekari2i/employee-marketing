@@ -64,6 +64,7 @@ Each company gets its **own build**, so the company identity is baked into the a
 | Order delivery status | — | U | U | — | — |
 | Attendance | — | R U | C R U | — | subject only |
 | Salary runs | — | C R U, finalise | R | — | subject only |
+| Salary advances | — | C R, void | **—** | — | subject only |
 | Reports and CSV export | — | R | R (own team) | own totals only | — |
 | Audit log | R | R | — | — | — |
 
@@ -356,6 +357,34 @@ Tiles for Users & roles, Beat plans, Shops, Brands & reasons, Salary and Reports
 | FR-SAL-05 | Finalising a run locks the month. Later attendance corrections create a **new version** (v2, v3…) and the earlier version stays readable. |
 | FR-SAL-06 | A finalise action requires explicit confirmation and states what will be locked. |
 | FR-SAL-07 | CSV export per run version. |
+| FR-SAL-08 | Where advances were recovered, the run, the employee detail and the payslip additionally show **Gross − advance recovered = Net payable**. The gross itself is never altered by a recovery (FR-ADV-09). |
+
+### FR-ADV — salary advances (no board; follows 4.13's visual language)
+
+Added by slice `013-salary-advances`. Supersedes the "advances are out of scope" note in `specs/012-monthly-salary-run`.
+
+| ID | Requirement |
+|---|---|
+| FR-ADV-01 | An **Advances** tile on the Company Admin home (4.1) opens an employee roster showing each person's available balance, what they have drawn this month, and what is still outstanding. A sibling of Salary, not a control inside it: the salary run opens on the previous month, advances concern the current one. |
+| FR-ADV-02 | Selecting an employee shows: their monthly salary, what they have advanced this month, **what is available now**, their total still to be recovered, their all-time total and count, and a dated history of every advance with who recorded it. |
+| FR-ADV-03 | `availableNow` = `User.monthlySalary` − this month's non-voided advances. Where no monthly salary is on record, no balance is shown — **never ₹0**, which would read as "fully drawn". |
+| FR-ADV-04 | Recording an advance takes an amount, an optional date (defaulting to the company's today) and an optional reason. The salary month it is recovered from is derived by the server from that date, never sent by the client. |
+| FR-ADV-05 | An amount above the available balance is **refused with the server's own figure**, and recorded only on an explicit acknowledgement accompanied by a reason. The stored record is marked as having exceeded the balance. It is never silently blocked. |
+| FR-ADV-06 | Recording requires an idempotency key: a retried request must not debit an employee twice. |
+| FR-ADV-07 | An advance cannot be dated into a month whose salary run is already finalised, nor recorded against a deactivated employee. |
+| FR-ADV-08 | Finalising a salary run recovers that employee's outstanding advances — every period up to and including the run's, oldest first — in the same transaction that locks it. |
+| FR-ADV-09 | Recovery is capped at what the employee earned that month. Net pay is never negative, and any shortfall stays outstanding and is recovered by a later month. A recovery never alters the run's stored gross. |
+| FR-ADV-10 | A **draft** run shows the recovery as a provisional projection; a **finalised** run shows it as settled fact. Every screen and the payslip state which. |
+| FR-ADV-11 | An advance recorded in error is **voided** with a reason, by the Company Admin. The record stays on file; nothing is deleted. An advance a finalised run has already recovered cannot be voided — the correction is a new advance. |
+| FR-ADV-12 | Only the Company Admin may see or act on an advance, at any level, including read. The Manager has no access. |
+| FR-ADV-13 | Reasons attached to an advance or a void are free text and are redacted from every log line. |
+| FR-ADV-14 | The payslip's salary calculation reads: **total salary for the month → less unpaid leave and absence → less sessions not marked → earned → less advance collected → salary to pay**. The month's full salary comes from the half-day rate effective on each date, so the subtraction always lands on the run's stored gross. |
+| FR-ADV-15 | Unpaid leave/absence and never-marked sessions are separate lines. Zero lines are omitted, as is the intermediate "earned" line when no attendance deduction precedes it. |
+| FR-ADV-16 | Unpaid sessions are listed one line per **day**: both sessions of a date read as a single full day, one session as a half day naming the session. |
+| FR-ADV-17 | The payslip lists holidays but **not** weekly offs. Both remain on the employee detail screen (FR-SAL/FR-035). |
+| FR-ADV-18 | Days with no attendance record at all are named, so the "sessions not marked" deduction always accounts for itself. |
+| FR-ADV-19 | Advances are itemised by date and amount, as late arrivals are; the calculation carries only the total. |
+| FR-ADV-20 | The payslip begins at the top of the page; a draft's watermark sits behind the content and never displaces it. |
 
 ---
 

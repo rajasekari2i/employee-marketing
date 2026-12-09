@@ -5,6 +5,10 @@ import { AppError } from '@field-sales/shared';
 
 import type { TransactionClsStore } from '../../common/interceptors/transaction.interceptor';
 import { CompanyClock } from '../../infra/time/company-clock.service';
+import {
+  SalaryAdvanceService,
+  type RunAdvanceItem,
+} from './salary-advance.service';
 
 const prisma = new PrismaClient();
 
@@ -16,6 +20,10 @@ type SalaryTx = Pick<
   | 'userSalaryRate'
   | 'user'
   | 'company'
+  // 013-salary-advances: recovery happens inside THIS transaction, so the
+  // ledger tables have to be reachable through the same client.
+  | 'salaryAdvance'
+  | 'salaryAdvanceSettlement'
   | '$executeRaw'
 >;
 
@@ -44,6 +52,14 @@ export interface SalaryRunLineView {
   payableUnits: string;
   amount: string;
   breakdown: BreakdownEntry[];
+  /**
+   * 013-salary-advances. What advances take out of this line, and what is
+   * left to pay. On a FINALISED run both are facts, read from the frozen
+   * settlement rows; on a DRAFT they are a projection of what finalising
+   * would recover — see `advancesAreProjected` on the run.
+   */
+  advanceDeducted: string;
+  netAmount: string;
 }
 
 export interface SalaryRunView {
@@ -59,6 +75,16 @@ export interface SalaryRunView {
     finalisedAt: Date | null;
     finalisedByName: string | null;
     lines: SalaryRunLineView[];
+    /** 013-salary-advances: the lines' deductions, and the gross net of them. */
+    totalAdvanceDeducted: string;
+    netTotal: string;
+    /**
+     * True on a DRAFT: the deduction is what finalising WOULD recover from
+     * the advances outstanding right now, so it moves when one is recorded.
+     * False on a FINALISED run, where it is settled fact. Every screen
+     * showing the figure has to say which it is.
+     */
+    advancesAreProjected: boolean;
   } | null;
   unmarkedSessionCount: number;
   canFinalise: boolean;
@@ -71,6 +97,62 @@ export interface SalaryLineDetailView {
   payableUnits: string;
   amount: string;
   breakdown: BreakdownEntry[];
+  /** 013-salary-advances — see {@link SalaryRunLineView}. */
+  advanceDeducted: string;
+  netAmount: string;
+  advancesAreProjected: boolean;
+  /**
+   * The month's salary if **every** session in it had been paid — each
+   * calendar day at the half-day rate effective on that day.
+   *
+   * The starting figure of the payslip's calculation, and computed from the
+   * employee's own effective-dated rate rather than read from
+   * `User.monthlySalary`. That is what makes the arithmetic close:
+   * `fullMonthAmount - unpaidAmount` is exactly the `amount` the run stored,
+   * so the payslip and board 4.13 can never show figures that fail to
+   * reconcile. `monthlySalary` is a free-text-ish field with no history and
+   * no guarantee of equalling rate × sessions.
+   */
+  fullMonthAmount: string;
+  /**
+   * What ABSENT and LEAVE sessions cost, and how many half-days that is.
+   *
+   * **Kept separate from {@link unmarkedAmount}, and that separation is the
+   * point.** Both reduce pay identically, but they are different claims
+   * about a person: one says they were away, the other says nobody recorded
+   * whether they were. Billing 39 unmarked half-days to an employee as
+   * "unpaid leave" on the document they argue from would be a lie the
+   * itemised list underneath immediately contradicts.
+   */
+  unpaidLeaveAmount: string;
+  unpaidLeaveUnits: string;
+  /** What never-marked sessions cost — the residual, so the three always sum to the full month. */
+  unmarkedAmount: string;
+  unmarkedUnits: string;
+  /**
+   * Dates in the period with **no attendance row at all**.
+   *
+   * `unmarkedSessions` only catches a session missing from a day that was
+   * partly marked — a day sheet nobody ever opened leaves no row to notice
+   * it by. That gap is tolerable in the run's warning count, but not on a
+   * payslip: without this the document deducts for 40 unmarked half-days
+   * and then lists "none" underneath, which is the contradiction an
+   * employee would rightly dispute.
+   */
+  unrecordedDays: string[];
+  /** The advances this run recovered, itemised — "which day, how much". */
+  advancesCollected: RunAdvanceItem[];
+  /**
+   * Unpaid sessions collapsed per day: both sessions of a date become one
+   * full-day entry instead of two half-day lines.
+   */
+  unpaidDays: Array<{
+    businessDate: string;
+    /** `FULL` when both sessions of the day are unpaid. */
+    span: 'FULL' | 'MORNING' | 'EVENING';
+    /** The causing status, or both when the two sessions differ. */
+    statuses: Status[];
+  }>;
   unpaidSessions: Array<{
     businessDate: string;
     session: Session;
@@ -106,6 +188,14 @@ const MONTH_LABELS = [
 
 const BOTH_SESSIONS: Session[] = ['MORNING', 'EVENING'];
 
+const ZERO_AMOUNT = new Prisma.Decimal(0);
+
+interface EffectiveRate {
+  halfDayRate: Prisma.Decimal;
+  effectiveFrom: Date;
+  effectiveTo: Date | null;
+}
+
 /**
  * Backs the five `/salary-runs` routes — board 4.13 and its employee detail
  * (012-monthly-salary-run). Paths from `03-ARCHITECTURE.md:835`.
@@ -137,6 +227,7 @@ export class SalaryRunService {
   constructor(
     private readonly cls: ClsService<TransactionClsStore>,
     private readonly clock: CompanyClock,
+    private readonly advances: SalaryAdvanceService,
   ) {}
 
   private tx(): SalaryTx {
@@ -213,6 +304,20 @@ export class SalaryRunService {
       ...(run.finalisedBy ? [run.finalisedBy] : []),
     ]);
 
+    // 013-salary-advances. A FINALISED run reads its frozen settlement rows;
+    // a DRAFT gets a projection of what finalising would recover. The two are
+    // deliberately NOT blended — `advancesAreProjected` tells the screen
+    // which it is holding.
+    const deductions = await this.advances.deductionsForRun(
+      tx,
+      run.id,
+      run.status,
+    );
+    const totalAdvanceDeducted = run.lines.reduce(
+      (total, line) => total.plus(deductions.get(line.userId) ?? ZERO_AMOUNT),
+      ZERO_AMOUNT,
+    );
+
     return {
       period: { year, month, label: this.label(year, month) },
       run: {
@@ -230,13 +335,23 @@ export class SalaryRunService {
         finalisedByName: run.finalisedBy
           ? (names.get(run.finalisedBy) ?? null)
           : null,
-        lines: run.lines.map((line) => ({
-          userId: line.userId,
-          employeeName: names.get(line.userId) ?? 'Unknown',
-          payableUnits: line.payableUnits.toFixed(2),
-          amount: line.amount.toFixed(2),
-          breakdown: line.breakdown as unknown as BreakdownEntry[],
-        })),
+        lines: run.lines.map((line) => {
+          const deducted = deductions.get(line.userId) ?? ZERO_AMOUNT;
+          return {
+            userId: line.userId,
+            employeeName: names.get(line.userId) ?? 'Unknown',
+            payableUnits: line.payableUnits.toFixed(2),
+            amount: line.amount.toFixed(2),
+            breakdown: line.breakdown as unknown as BreakdownEntry[],
+            advanceDeducted: deducted.toFixed(2),
+            netAmount: line.amount.minus(deducted).toFixed(2),
+          };
+        }),
+        totalAdvanceDeducted: totalAdvanceDeducted.toFixed(2),
+        // The gross is still the STORED header figure; only the subtraction
+        // happens here. Nothing about advances moves `grossTotal` (FR-028).
+        netTotal: run.grossTotal.minus(totalAdvanceDeducted).toFixed(2),
+        advancesAreProjected: run.status === 'DRAFT',
       },
       unmarkedSessionCount,
       canFinalise:
@@ -363,6 +478,40 @@ export class SalaryRunService {
       a.businessDate.localeCompare(b.businessDate),
     );
 
+    // 013-salary-advances. Read through the SAME `tx` this method was handed
+    // — which for the payslip route is its own transaction, not the CLS one.
+    const advanceItems = await this.advances.advanceItemsForRun(
+      tx,
+      run.id,
+      run.status,
+    );
+    const advancesCollected = advanceItems.get(userId) ?? [];
+    const deducted = advancesCollected.reduce(
+      (total, item) => total.plus(new Prisma.Decimal(item.amount)),
+      ZERO_AMOUNT,
+    );
+
+    const rates = await tx.userSalaryRate.findMany({
+      where: { userId },
+      select: { halfDayRate: true, effectiveFrom: true, effectiveTo: true },
+      orderBy: { effectiveFrom: 'asc' },
+    });
+
+    const fullMonth = this.fullMonthAmount(
+      rates,
+      run.periodYear,
+      run.periodMonth,
+    );
+    const unpaidLeave = this.priceSessions(unpaidSessions, rates);
+    // The residual, so the three figures always sum to the full month
+    // exactly — no rounding gap can open between the lines of a payslip.
+    const unmarkedAmount = fullMonth.amount
+      .minus(line.amount)
+      .minus(unpaidLeave.amount);
+    const unmarkedUnits = fullMonth.units
+      .minus(line.payableUnits)
+      .minus(unpaidLeave.units);
+
     return {
       employeeName: names.get(userId) ?? 'Unknown',
       period: {
@@ -374,6 +523,27 @@ export class SalaryRunService {
       payableUnits: line.payableUnits.toFixed(2),
       amount: line.amount.toFixed(2),
       breakdown: line.breakdown as unknown as BreakdownEntry[],
+      advanceDeducted: deducted.toFixed(2),
+      netAmount: line.amount.minus(deducted).toFixed(2),
+      advancesAreProjected: run.status === 'DRAFT',
+      fullMonthAmount: fullMonth.amount.toFixed(2),
+      unpaidLeaveAmount: unpaidLeave.amount.toFixed(2),
+      unpaidLeaveUnits: unpaidLeave.units.toFixed(2),
+      // Clamped at zero rather than allowed negative: a month whose dates
+      // are partly unrated (FR-021) has a full-month figure smaller than it
+      // should be, and "-₹400 not marked" is a worse lie than "₹0". The
+      // unrated dates are already surfaced in `breakdown`.
+      unmarkedAmount: Prisma.Decimal.max(unmarkedAmount, ZERO_AMOUNT).toFixed(
+        2,
+      ),
+      unmarkedUnits: Prisma.Decimal.max(unmarkedUnits, ZERO_AMOUNT).toFixed(2),
+      unrecordedDays: this.unrecordedDays(
+        seen,
+        run.periodYear,
+        run.periodMonth,
+      ),
+      advancesCollected,
+      unpaidDays: this.groupUnpaidByDay(unpaidSessions),
       unpaidSessions,
       paidNonWorking,
       lateSessions,
@@ -559,6 +729,17 @@ export class SalaryRunService {
       },
     });
 
+    // 013-salary-advances. Recovery happens HERE, inside the same
+    // transaction and only after the status flip, so the run and the
+    // settlements it created commit together or not at all — a run that
+    // locked without recovering, or settlements against a run that never
+    // locked, are both unrepresentable.
+    //
+    // It is also what makes the deduction frozen: from this point the figure
+    // is read from the rows this call wrote, not recomputed from advances
+    // that may move afterwards.
+    await this.advances.settleForRun(tx, companyId, runId);
+
     return this.getRun(companyId, {
       year: run.periodYear,
       month: run.periodMonth,
@@ -568,6 +749,154 @@ export class SalaryRunService {
   // ───────────────────────────────────────────────────────────────────────
   // The calculation
   // ───────────────────────────────────────────────────────────────────────
+
+  /**
+   * What the month would have paid if **every** session in it were paid.
+   *
+   * Each calendar day of the period counts two sessions at the half-day rate
+   * effective on that day, so a mid-month rate change is honoured here
+   * exactly as it is in {@link splitByRate} — the figure reproduces for a
+   * past month however the rate has moved since (BUS-19).
+   *
+   * **Computed from the rate, not from `User.monthlySalary`.** The two are
+   * different things: the rate is what BUS-18 says salary is made of, and
+   * `monthlySalary` is an informational field with no history and no
+   * guarantee of equalling rate × sessions. Deriving from the rate is what
+   * makes `fullMonthAmount - unpaidAmount` land exactly on the stored
+   * `amount`, so the payslip's arithmetic and board 4.13's gross can never
+   * disagree.
+   *
+   * Dates covered by no rate row contribute nothing, and are already visible
+   * as an unpriced `breakdown` entry (FR-021) rather than being silently
+   * valued at zero here.
+   */
+  private fullMonthAmount(
+    rates: EffectiveRate[],
+    year: number,
+    month: number,
+  ): { amount: Prisma.Decimal; units: Prisma.Decimal } {
+    const start = this.clock.periodStart(year, month);
+    const end = this.clock.periodEnd(year, month);
+
+    let amount = ZERO_AMOUNT;
+    let units = ZERO_AMOUNT;
+
+    for (let date = start; date <= end; date = this.clock.shiftDays(date, 1)) {
+      const rate = this.rateOn(date, rates);
+      if (!rate) {
+        continue;
+      }
+      units = units.plus(BOTH_SESSIONS.length);
+      amount = amount.plus(rate.times(BOTH_SESSIONS.length));
+    }
+
+    return { amount, units };
+  }
+
+  /**
+   * Every date of the period that has no attendance row whatsoever.
+   *
+   * The complement of {@link countUnmarkedSessions}, which can only see a
+   * gap on a day that was partly marked. Together they account for every
+   * session the month did not pay for, which is what lets the payslip's
+   * "not marked" deduction point at something.
+   */
+  private unrecordedDays(
+    seen: Map<string, Set<Session>>,
+    year: number,
+    month: number,
+  ): string[] {
+    const days: string[] = [];
+    const end = this.clock.periodEnd(year, month);
+    for (
+      let date = this.clock.periodStart(year, month);
+      date <= end;
+      date = this.clock.shiftDays(date, 1)
+    ) {
+      if (!seen.has(date)) {
+        days.push(date);
+      }
+    }
+    return days;
+  }
+
+  /** The half-day rate in force on a date, or null where none covers it (FR-021). */
+  private rateOn(date: string, rates: EffectiveRate[]): Prisma.Decimal | null {
+    const match = rates.find((candidate) => {
+      const from = this.toDateString(candidate.effectiveFrom);
+      const to = candidate.effectiveTo
+        ? this.toDateString(candidate.effectiveTo)
+        : null;
+      return date >= from && (to === null || date <= to);
+    });
+    return match?.halfDayRate ?? null;
+  }
+
+  /**
+   * What a set of sessions is worth, each at the rate effective on its own
+   * date — so a mid-month rate change prices the absences either side of it
+   * correctly, rather than averaging them.
+   */
+  private priceSessions(
+    sessions: Array<{ businessDate: string }>,
+    rates: EffectiveRate[],
+  ): { amount: Prisma.Decimal; units: Prisma.Decimal } {
+    let amount = ZERO_AMOUNT;
+    let units = ZERO_AMOUNT;
+
+    for (const session of sessions) {
+      const rate = this.rateOn(session.businessDate, rates);
+      if (!rate) {
+        continue;
+      }
+      units = units.plus(1);
+      amount = amount.plus(rate);
+    }
+
+    return { amount, units };
+  }
+
+  /**
+   * Collapse unpaid sessions to one line per day.
+   *
+   * Two rows reading `2026-11-21 · MORNING · ABSENT` and
+   * `2026-11-21 · EVENING · ABSENT` describe one fact — the person was away
+   * that day — and a month of them buries it. Both sessions unpaid becomes a
+   * single full-day entry; one session stays a half day.
+   *
+   * `statuses` is an array because the two sessions need not agree: a
+   * morning marked ABSENT and an afternoon marked LEAVE is still one lost
+   * day, and flattening it to a single status would misreport one of them.
+   */
+  private groupUnpaidByDay(
+    sessions: SalaryLineDetailView['unpaidSessions'],
+  ): SalaryLineDetailView['unpaidDays'] {
+    const byDate = new Map<
+      string,
+      Array<{ session: Session; status: Status }>
+    >();
+    for (const row of sessions) {
+      const bucket = byDate.get(row.businessDate) ?? [];
+      bucket.push({ session: row.session, status: row.status });
+      byDate.set(row.businessDate, bucket);
+    }
+
+    const days: SalaryLineDetailView['unpaidDays'] = [];
+    for (const [businessDate, bucket] of byDate) {
+      const covered = new Set(bucket.map((entry) => entry.session));
+      const statuses = [...new Set(bucket.map((entry) => entry.status))];
+      days.push({
+        businessDate,
+        span: BOTH_SESSIONS.every((session) => covered.has(session))
+          ? 'FULL'
+          : (bucket[0]?.session ?? 'MORNING'),
+        statuses,
+      });
+    }
+
+    days.sort((a, b) => a.businessDate.localeCompare(b.businessDate));
+    return days;
+  }
 
   /**
    * Every ACTIVE attendance row in the period, optionally for one person.

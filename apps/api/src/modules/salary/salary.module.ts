@@ -4,6 +4,8 @@ import { AssignmentsModule } from '../assignments/assignments.module';
 
 import { PayslipService } from './payslip.service';
 import { SalaryController } from './salary.controller';
+import { SalaryAdvancesController } from './salary-advances.controller';
+import { SalaryAdvanceService } from './salary-advance.service';
 import { SalaryRunService } from './salary-run.service';
 
 /**
@@ -18,10 +20,18 @@ import { SalaryRunService } from './salary-run.service';
  *
  * `CompanyClock` comes from `AssignmentsModule`, which exports it, as
  * `VisitsModule`, `ReportsModule` and `AttendanceModule` all do.
+ *
+ * 013-salary-advances lives HERE rather than in a module of its own, and
+ * that is deliberate. Finalising a run has to recover advances inside the
+ * same transaction that locks it — one commit, or neither thing happened —
+ * so `SalaryRunService` depends on `SalaryAdvanceService` directly. Two
+ * modules would mean two-way imports between them for no gain: advances are
+ * salary, and the seam between the ledger and the run is a service boundary,
+ * not a module one.
  */
 @Module({
   imports: [AssignmentsModule],
-  controllers: [SalaryController],
-  providers: [SalaryRunService, PayslipService],
+  controllers: [SalaryController, SalaryAdvancesController],
+  providers: [SalaryRunService, PayslipService, SalaryAdvanceService],
 })
 export class SalaryModule {}

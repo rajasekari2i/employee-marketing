@@ -79,6 +79,13 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       'salary-runs:read:company',
       'salary-runs:update:company',
       'salary-runs:finalise:company',
+      // 013-salary-advances. Company Admin only, and deliberately not granted
+      // to MANAGER even at `:read:` — a manager runs the day, not the payroll,
+      // and an advance balance is the most personal figure in the system.
+      // There is no `:update:`: an advance is never edited, only voided.
+      'salary-advances:create:company',
+      'salary-advances:read:company',
+      'salary-advances:void:company',
       'reports:read:company',
       'audit:read:company',
     ],

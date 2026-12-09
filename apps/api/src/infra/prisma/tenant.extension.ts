@@ -91,6 +91,16 @@ export const TENANT_MODELS = new Set<string>([
   // scope, because a salary run spans every member of staff in the company.
   'SalaryRun',
   'SalaryRunLine',
+  // 013-salary-advances: same pair-of-layers discipline, in
+  // 20261209090018_rls_salary_advances, alongside their writer
+  // SalaryAdvanceService. `SalaryAdvanceSettlement` is registered in its own
+  // right for the same reason `SalaryRunLine` is — and it matters more here,
+  // because the settlement rows are where the recovered AMOUNTS live, so an
+  // unscoped child query would leak one company's payroll figures to another.
+  // No second per-user scope: only a Company Admin reaches these, and they
+  // work across the whole roster.
+  'SalaryAdvance',
+  'SalaryAdvanceSettlement',
 ]);
 
 /** Operations whose `where` clause must be narrowed to the tenant. */
