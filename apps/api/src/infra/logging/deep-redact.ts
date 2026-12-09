@@ -65,6 +65,20 @@ const SENSITIVE_KEYS = new Set<string>([
   // appear in a Prisma error or a raw-query log.
   'personalIdentity',
   'personal_identity',
+  // 013-salary-advances. Both are free text an admin typed about a named
+  // person's money — why they were given more than their balance allowed,
+  // why a record was reversed. Constitution rule 9 names "free-text reason"
+  // explicitly, and these are exactly that.
+  //
+  // A bare `note` is safe here in a way a bare `code` was not (see the note
+  // above): `SalaryAdvance.note` is the ONLY field of that name in the
+  // schema or in any shared contract, so this matcher cannot swallow an
+  // unrelated value. `voidReason` carries both spellings for the same
+  // reason `personalIdentity` does — camelCase as it travels in a body,
+  // snake_case as it can surface in a Prisma error or a raw-query log.
+  'note',
+  'voidReason',
+  'void_reason',
 ]);
 
 const REDACTED = '[REDACTED]';

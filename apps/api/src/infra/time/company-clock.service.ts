@@ -133,6 +133,20 @@ export class CompanyClock {
     return { year, month };
   }
 
+  /**
+   * The `{year, month}` period a business date falls in.
+   *
+   * The inverse of {@link periodStart}, and here rather than in a caller for
+   * the reason {@link previousMonth} already argues: a service splitting the
+   * string itself would be a second place that knows how a period is
+   * addressed. 013-salary-advances needs it to decide which salary month an
+   * advance is recovered from.
+   */
+  periodOf(businessDate: string): { year: number; month: number } {
+    const [year, month] = businessDate.split('-').map(Number);
+    return { year, month };
+  }
+
   /** The first day of a `{year, month}` period, as `YYYY-MM-DD`. */
   periodStart(year: number, month: number): string {
     return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`;

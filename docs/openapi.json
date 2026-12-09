@@ -454,6 +454,62 @@
         ]
       }
     },
+    "/users/{id}/revoke-sessions": {
+      "post": {
+        "operationId": "UsersController_revokeSessions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}/password": {
+      "post": {
+        "operationId": "UsersController_setPassword",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetUserPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/users/{id}/salary-rates": {
       "post": {
         "operationId": "UsersController_createSalaryRate",
@@ -1756,6 +1812,155 @@
         ]
       }
     },
+    "/salary-advances/employees": {
+      "get": {
+        "operationId": "SalaryAdvancesController_listEmployees",
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "exclusiveMaximum": false,
+              "exclusiveMinimum": false,
+              "default": 20,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "salary-advances"
+        ]
+      }
+    },
+    "/salary-advances/employees/{userId}": {
+      "get": {
+        "operationId": "SalaryAdvancesController_getEmployee",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "exclusiveMaximum": false,
+              "exclusiveMinimum": false,
+              "default": 20,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "salary-advances"
+        ]
+      }
+    },
+    "/salary-advances": {
+      "post": {
+        "operationId": "SalaryAdvancesController_record",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordSalaryAdvanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "salary-advances"
+        ]
+      }
+    },
+    "/salary-advances/{id}/void": {
+      "post": {
+        "operationId": "SalaryAdvancesController_voidAdvance",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidSalaryAdvanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "salary-advances"
+        ]
+      }
+    },
     "/attendance": {
       "get": {
         "operationId": "AttendanceController_day",
@@ -2089,12 +2294,17 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[A-Za-z][A-Za-z .'-]*$"
           },
           "email": {
             "type": "string",
-            "format": "email",
-            "maxLength": 200
+            "maxLength": 200,
+            "format": "email"
+          },
+          "personalIdentity": {
+            "type": "string",
+            "pattern": "^[2-9][0-9]{3}\\s?[0-9]{4}\\s?[0-9]{4}$"
           },
           "role": {
             "type": "string",
@@ -2129,25 +2339,31 @@
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
+          "mobile": {
+            "type": "string",
+            "pattern": "^[6-9][0-9]{9}$"
+          },
           "username": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 64
+            "minLength": 3,
+            "maxLength": 20,
+            "pattern": "^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$"
           },
           "temporaryPassword": {
             "type": "string",
             "minLength": 8,
             "maxLength": 128
-          },
-          "mobile": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32
           }
         },
         "required": [
           "name",
-          "role"
+          "email",
+          "personalIdentity",
+          "role",
+          "monthlySalary",
+          "halfDayRate",
+          "rateEffectiveFrom",
+          "mobile"
         ]
       },
       "UpdateUserDto": {
@@ -2156,12 +2372,26 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[A-Za-z][A-Za-z .'-]*$"
           },
           "email": {
             "type": "string",
-            "format": "email",
-            "maxLength": 200
+            "maxLength": 200,
+            "format": "email"
+          },
+          "personalIdentity": {
+            "type": "string",
+            "pattern": "^[2-9][0-9]{3}\\s?[0-9]{4}\\s?[0-9]{4}$"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "COMPANY_ADMIN",
+              "MANAGER",
+              "MARKETING_EXECUTIVE",
+              "EMPLOYEE"
+            ]
           },
           "status": {
             "type": "string",
@@ -2169,6 +2399,12 @@
               "ACTIVE",
               "INACTIVE"
             ]
+          },
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20,
+            "pattern": "^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$"
           },
           "photoFileId": {
             "type": "string",
@@ -2187,6 +2423,19 @@
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           }
         }
+      },
+      "SetUserPasswordDto": {
+        "type": "object",
+        "properties": {
+          "newPassword": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "newPassword"
+        ]
       },
       "SalaryRateDto": {
         "type": "object",
@@ -2225,12 +2474,12 @@
           "ownerName": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[A-Za-z][A-Za-z .'-]*$"
           },
           "phone": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 32
+            "pattern": "^[6-9][0-9]{9}$"
           },
           "addressLine1": {
             "type": "string",
@@ -2245,17 +2494,18 @@
           "city": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 100,
+            "pattern": "^[A-Za-z][A-Za-z .'&-]*$"
           },
           "state": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 100,
+            "pattern": "^[A-Za-z][A-Za-z .'&-]*$"
           },
           "postalCode": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 16
+            "pattern": "^[1-9][0-9]{2}\\s?[0-9]{3}$"
           },
           "verificationRadiusMeters": {
             "type": "integer",
@@ -2283,7 +2533,8 @@
                 "type": "string",
                 "enum": [
                   "MAP_SEARCH",
-                  "MANUAL_DRAG"
+                  "MANUAL_DRAG",
+                  "GPS"
                 ]
               }
             },
@@ -2296,7 +2547,13 @@
         },
         "required": [
           "shopCode",
-          "name"
+          "name",
+          "ownerName",
+          "phone",
+          "addressLine1",
+          "city",
+          "state",
+          "postalCode"
         ]
       },
       "UpdateShopDto": {
@@ -2318,12 +2575,12 @@
           "ownerName": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[A-Za-z][A-Za-z .'-]*$"
           },
           "phone": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 32
+            "pattern": "^[6-9][0-9]{9}$"
           },
           "addressLine1": {
             "type": "string",
@@ -2338,17 +2595,18 @@
           "city": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 100,
+            "pattern": "^[A-Za-z][A-Za-z .'&-]*$"
           },
           "state": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 100,
+            "pattern": "^[A-Za-z][A-Za-z .'&-]*$"
           },
           "postalCode": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 16
+            "pattern": "^[1-9][0-9]{2}\\s?[0-9]{3}$"
           },
           "verificationRadiusMeters": {
             "type": "integer",
@@ -2376,7 +2634,8 @@
                 "type": "string",
                 "enum": [
                   "MAP_SEARCH",
-                  "MANUAL_DRAG"
+                  "MANUAL_DRAG",
+                  "GPS"
                 ]
               }
             },
@@ -2642,12 +2901,12 @@
               "ownerName": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200
+                "maxLength": 200,
+                "pattern": "^[A-Za-z][A-Za-z .'-]*$"
               },
               "phone": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 32
+                "pattern": "^[6-9][0-9]{9}$"
               },
               "addressLine1": {
                 "type": "string",
@@ -2657,7 +2916,8 @@
               "city": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 100
+                "maxLength": 100,
+                "pattern": "^[A-Za-z][A-Za-z .'&-]*$"
               },
               "latitude": {
                 "type": "number",
@@ -2839,9 +3099,9 @@
           "source": {
             "type": "string",
             "enum": [
-              "GPS",
               "MAP_SEARCH",
-              "MANUAL_DRAG"
+              "MANUAL_DRAG",
+              "GPS"
             ]
           }
         },
@@ -2879,6 +3139,48 @@
       "FinaliseSalaryRunDto": {
         "type": "object",
         "properties": {}
+      },
+      "RecordSalaryAdvanceDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,10}(\\.\\d{1,2})?$"
+          },
+          "advanceDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 280
+          },
+          "acknowledgeExceedsBalance": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "userId",
+          "amount"
+        ]
+      },
+      "VoidSalaryAdvanceDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 280
+          }
+        },
+        "required": [
+          "reason"
+        ]
       },
       "RecordAttendanceDto": {
         "type": "object",

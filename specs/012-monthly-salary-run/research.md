@@ -136,7 +136,7 @@ Both are `@Audited` (FR-044). `salary-runs:create:company`, `:read:`, `:update:`
 - **Attendance entry or amendment** — read-only here; the manager's screens remain the only writer.
 - **Rate editing** — the user form owns it.
 - **A scheduled `salary-draft` job** (Architecture §14) — generation is admin-initiated. The job can call the same service later without changing it.
-- **Net pay, deductions, advances, tax** — gross attendance pay is the whole of what the product defines.
+- **Net pay, deductions, advances, tax** — gross attendance pay is the whole of what the product defines. *(Advances and net pay entered scope in `013-salary-advances`; see the superseding note in `spec.md`. The gross this slice computes is unchanged by it.)*
 - **Any Employee-facing view** — the role has no login in release 1.
 
 ## Summary of new surface

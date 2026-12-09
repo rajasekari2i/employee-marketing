@@ -29,6 +29,7 @@ import {
   ROLE_LABELS,
   comingSoon,
 } from './adminDesign';
+import { formatAmount } from './salaryFormat';
 
 /**
  * PRD §4 screen 4.1 ("Company admin · Home"). Layout/colors/icons below are
@@ -89,6 +90,12 @@ interface SalaryRunSummaryResponse {
   run: { status: 'DRAFT' | 'FINALISED'; version: number } | null;
 }
 
+/** 013-salary-advances: only the fields the tile's subtitle needs. */
+interface AdvancesSummaryResponse {
+  companyOutstanding: string;
+  employeesWithOutstanding: number;
+}
+
 interface MastersListResponse {
   items: Array<{ id: string }>;
 }
@@ -117,6 +124,16 @@ const ICON_MASTERS: IconShape[] = [
 ];
 const ICON_SALARY: IconShape[] = [{ d: 'M7 4h10M7 9h10M7 4c5 0 5 5 0 5l7 11' }];
 const ICON_REPORTS: IconShape[] = [{ d: 'M4 20V10M10 20V4M16 20v-7M22 20H2' }];
+/**
+ * Advances: the Salary rupee with an outgoing arrow under it — money leaving
+ * ahead of the month, which is exactly what an advance is. Deliberately a
+ * variation on ICON_SALARY rather than a new shape, because the two tiles
+ * are the same subject seen from different ends.
+ */
+const ICON_ADVANCES: IconShape[] = [
+  { d: 'M6 4h9M6 8h9M6 4c4 0 4 4 0 4l5 7' },
+  { d: 'M15 17h6M18 14l3 3-3 3' },
+];
 /** The calendar-with-a-tick from `ManagerBottomNav`'s own Attendance item, so the two entrances to the same sheet look like the same thing. */
 const ICON_ATTENDANCE: IconShape[] = [
   { rect: [3, 5, 18, 16, 2] },
@@ -199,6 +216,13 @@ export function HomeScreen() {
     label: string;
     status: 'DRAFT' | 'FINALISED' | null;
     version: number | null;
+  } | null>(null);
+
+  // 013-salary-advances. The company-wide outstanding, counted by the server
+  // across every employee — never summed from a page of rows.
+  const [advancesSummary, setAdvancesSummary] = useState<{
+    outstanding: string;
+    employees: number;
   } | null>(null);
 
   useEffect(() => {
@@ -311,6 +335,25 @@ export function HomeScreen() {
         // Leave salarySummary null — the tile falls back to a neutral subtitle.
       });
 
+    // 013-salary-advances: what the company currently has out in advances.
+    // `limit=1` because only the two company-wide totals are read here —
+    // the roster itself belongs to the screen, not the tile.
+    void apiRequest<AdvancesSummaryResponse>(
+      '/salary-advances/employees?limit=1',
+    )
+      .then((result) => {
+        if (cancelled) {
+          return;
+        }
+        setAdvancesSummary({
+          outstanding: result.companyOutstanding,
+          employees: result.employeesWithOutstanding,
+        });
+      })
+      .catch(() => {
+        // Leave advancesSummary null — the tile falls back to a neutral subtitle.
+      });
+
     return () => {
       cancelled = true;
     };
@@ -369,6 +412,12 @@ export function HomeScreen() {
   const mastersSubtitle = masterCounts
     ? `${masterCounts.brands} brands · ${masterCounts.reasons} reasons`
     : 'View all';
+
+  const advancesSubtitle = advancesSummary
+    ? advancesSummary.employees === 0
+      ? 'Nothing outstanding'
+      : `${formatAmount(advancesSummary.outstanding)} with ${advancesSummary.employees} ${advancesSummary.employees === 1 ? 'employee' : 'employees'}`
+    : 'Record an advance';
 
   const salarySubtitle = salarySummary
     ? salarySummary.status === null
@@ -484,6 +533,18 @@ export function HomeScreen() {
             onPress={() => navigation.navigate('SalaryRun')}
             subtitle={salarySubtitle}
             title="Salary"
+          />
+          {/*
+            013-salary-advances. Next to Salary, not inside it: the salary run
+            opens on the PREVIOUS month and advances are about the CURRENT
+            one, and putting two different periods behind one tile is how an
+            admin ends up reading the wrong number.
+          */}
+          <Tile
+            icon={ICON_ADVANCES}
+            onPress={() => navigation.navigate('AdvancesEmployeeList')}
+            subtitle={advancesSubtitle}
+            title="Advances"
           />
           <Tile
             icon={ICON_REPORTS}

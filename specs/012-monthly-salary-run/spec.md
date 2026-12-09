@@ -237,6 +237,7 @@ From an employee's detail the admin exports a **payslip as a PDF** carrying exac
 - **Changing the company's session start times or the status-to-units mapping is out of scope.** This feature reads both.
 - **Any automatic or scheduled generation is out of scope.** The run is produced when the admin asks for it.
 - **Deductions, advances, bonuses, overtime, tax and net pay are out of scope.** This is **gross** attendance pay, which is the whole of what the product defines.
+  > **Superseded in part by `013-salary-advances` (2026-12-09).** Salary **advances** are now in scope: finalising a run recovers them, and the run, the employee detail and the payslip show Gross − advance recovered = Net payable. Everything else in this line still holds — no bonuses, no overtime, no statutory deductions, no tax. Critically, this slice's own guarantees are untouched: `SalaryRun.grossTotal` and every `SalaryRunLine` are still written once and never recomputed. Advances subtract *beside* the gross, as frozen settlement rows, so FR-028 and BR-24 hold exactly as written.
 - **Anything an Employee sees themselves is out of scope** — the Employee role has no login in this release; the payslip is shared by the admin.
 - **Previous-month salary *reporting* beyond this screen is out of scope** and belongs with the reports slice.
 

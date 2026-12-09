@@ -190,3 +190,17 @@ export type {
   GenerateSalaryRunInput,
   FinaliseSalaryRunInput,
 } from './salary.schema';
+
+// 013-salary-advances
+export {
+  recordSalaryAdvanceSchema,
+  voidSalaryAdvanceSchema,
+  listAdvanceEmployeesQuerySchema,
+  advanceHistoryQuerySchema,
+} from './salary-advances.schema';
+export type {
+  RecordSalaryAdvanceInput,
+  VoidSalaryAdvanceInput,
+  ListAdvanceEmployeesQuery,
+  AdvanceHistoryQuery,
+} from './salary-advances.schema';

@@ -88,6 +88,29 @@ export const ERROR_CODES = [
   'SALARY_PERIOD_NOT_COMPLETE',
   'SALARY_NO_ATTENDANCE',
   'SALARY_RUN_ALREADY_FINALISED',
+  // 013-salary-advances, contracts/salary-advances.md.
+  //
+  // SALARY_ADVANCE_EXCEEDS_BALANCE is NOT a plain refusal, and it is the
+  // only code here that is not. It carries the available balance in
+  // `details` and the client re-sends with an acknowledgement and a reason —
+  // so it is one half of a conversation, not a dead end. The design point:
+  // the SERVER owns the balance, so the client can never decide for itself
+  // that an amount is within it (Constitution rule 1). A hard block was
+  // rejected deliberately — this product flags exceptions for review, it
+  // does not stop the person doing the job.
+  //
+  // SALARY_ADVANCE_PERIOD_FINALISED is what keeps FR-028 true once advances
+  // exist: a finalised month's net pay is as frozen as its gross, so an
+  // advance cannot be back-dated into it.
+  //
+  // The two void codes are state-machine refusals of the ORDER_ALREADY_
+  // DELIVERED shape. ALREADY_SETTLED is the stricter of the two: money
+  // already recovered by a finalised run cannot be un-recovered by voiding
+  // the row it came from.
+  'SALARY_ADVANCE_EXCEEDS_BALANCE',
+  'SALARY_ADVANCE_PERIOD_FINALISED',
+  'SALARY_ADVANCE_ALREADY_SETTLED',
+  'SALARY_ADVANCE_ALREADY_VOIDED',
   'IDEMPOTENCY_KEY_REUSED',
   'OTP_INCORRECT',
   'OTP_EXPIRED',
@@ -137,6 +160,10 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   SALARY_PERIOD_NOT_COMPLETE: 409,
   SALARY_NO_ATTENDANCE: 409,
   SALARY_RUN_ALREADY_FINALISED: 409,
+  SALARY_ADVANCE_EXCEEDS_BALANCE: 409,
+  SALARY_ADVANCE_PERIOD_FINALISED: 409,
+  SALARY_ADVANCE_ALREADY_SETTLED: 409,
+  SALARY_ADVANCE_ALREADY_VOIDED: 409,
   OTP_INCORRECT: 400,
   OTP_EXPIRED: 410,
   OTP_ATTEMPTS_EXHAUSTED: 429,
@@ -176,6 +203,10 @@ export const ERROR_TITLES: Readonly<Record<ErrorCode, string>> = {
   SALARY_PERIOD_NOT_COMPLETE: 'Salary period is not complete',
   SALARY_NO_ATTENDANCE: 'No attendance recorded for this period',
   SALARY_RUN_ALREADY_FINALISED: 'Salary run already finalised',
+  SALARY_ADVANCE_EXCEEDS_BALANCE: 'Advance exceeds the available balance',
+  SALARY_ADVANCE_PERIOD_FINALISED: 'That month is already finalised',
+  SALARY_ADVANCE_ALREADY_SETTLED: 'Advance already recovered',
+  SALARY_ADVANCE_ALREADY_VOIDED: 'Advance already voided',
   OTP_INCORRECT: 'Incorrect OTP',
   OTP_EXPIRED: 'OTP expired',
   OTP_ATTEMPTS_EXHAUSTED: 'OTP attempts exhausted',

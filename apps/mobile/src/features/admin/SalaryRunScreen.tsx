@@ -18,6 +18,7 @@ import {
 } from '../../components/icons/OutlineIcon';
 import type { AdminStackParamList } from '../../navigation/RootNavigator';
 import { BG, BLUE, BORDER, INK, LABEL, MUTED } from './adminDesign';
+import { formatAmount, formatUnits } from './salaryFormat';
 
 /**
  * PRD §4 screen 4.13 ("Monthly salary run"), board uuid
@@ -72,6 +73,9 @@ interface SalaryLine {
   payableUnits: string;
   amount: string;
   breakdown: BreakdownEntry[];
+  /** 013-salary-advances. `0.00` when this employee took no advance. */
+  advanceDeducted: string;
+  netAmount: string;
 }
 
 interface SalaryRunResponse {
@@ -87,26 +91,14 @@ interface SalaryRunResponse {
     finalisedAt: string | null;
     finalisedByName: string | null;
     lines: SalaryLine[];
+    /** 013-salary-advances. */
+    totalAdvanceDeducted: string;
+    netTotal: string;
+    /** True on a DRAFT: nothing is recovered yet, so the figure is a forecast. */
+    advancesAreProjected: boolean;
   } | null;
   unmarkedSessionCount: number;
   canFinalise: boolean;
-}
-
-/** `81700.00` → `81,700` — Indian grouping, display only. */
-function formatAmount(decimalString: string): string {
-  const whole = decimalString.split('.')[0] ?? '0';
-  const negative = whole.startsWith('-');
-  const digits = negative ? whole.slice(1) : whole;
-  if (digits.length <= 3) return `${negative ? '-' : ''}₹${digits}`;
-  const last3 = digits.slice(-3);
-  const rest = digits.slice(0, -3);
-  const grouped = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',');
-  return `${negative ? '-' : ''}₹${grouped},${last3}`;
-}
-
-/** `8.00` → `8`, `7.50` → `7.5` — trailing zeros read as noise on a half-day count. */
-function formatUnits(decimalString: string): string {
-  return decimalString.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
 
 /** Board 4.13's sub-line, e.g. `1–10 Aug · 20 × ₹400 = ₹8,000`. */
@@ -374,6 +366,41 @@ export function SalaryRunScreen() {
               >
                 salary = payable half-days × half-day rate
               </Text>
+
+              {/*
+                013-salary-advances. Shown only when there IS a deduction —
+                a company that gives no advances should see board 4.13
+                exactly as it was. The gross above never moves; this is the
+                subtraction beneath it.
+              */}
+              {run.totalAdvanceDeducted !== '0.00' ? (
+                <View style={{ gap: 2, paddingTop: 6 }}>
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      color: CARD_SUBTLE,
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    less advances −{formatAmount(run.totalAdvanceDeducted)}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 22,
+                      fontWeight: '700',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    {formatAmount(run.netTotal)} net
+                  </Text>
+                  {run.advancesAreProjected ? (
+                    <Text style={{ fontSize: 11, color: CARD_SUBTLE }}>
+                      Provisional — advances are recovered when the month is
+                      finalised.
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
 
             <View style={{ gap: 8 }}>
@@ -448,6 +475,18 @@ export function SalaryRunScreen() {
                         {describeEntry(entry)}
                       </Text>
                     ))}
+                    {line.advanceDeducted !== '0.00' ? (
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: NOTICE_FG,
+                          fontFamily: 'monospace',
+                        }}
+                      >
+                        less advance {formatAmount(line.advanceDeducted)} ={' '}
+                        {formatAmount(line.netAmount)} net
+                      </Text>
+                    ) : null}
                   </Pressable>
                 ))}
               </View>

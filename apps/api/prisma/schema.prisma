@@ -146,6 +146,16 @@ enum SalaryRunStatus {
   FINALISED
 }
 
+// 013-salary-advances. Two values, and deliberately NO `SETTLED`: how much of
+// an advance has been recovered is `amount - sum(settlements)`, a derived
+// figure. A status column would be a second place for that truth to live, and
+// the two would agree right up until they didn't. VOIDED is a different thing
+// — a reversal, a decision someone made — so it earns a column.
+enum SalaryAdvanceStatus {
+  OUTSTANDING
+  VOIDED
+}
+
 enum DeliveryStatus {
   TO_DELIVER
   DELIVERED
@@ -280,6 +290,8 @@ model User {
   attendance        Attendance[]
   // 012-monthly-salary-run: the reverse side of SalaryRunLine.userId.
   salaryRunLines    SalaryRunLine[]
+  // 013-salary-advances: the reverse side of SalaryAdvance.userId.
+  salaryAdvances    SalaryAdvance[]
 
   @@unique([companyId, username])
   @@index([companyId, status])
@@ -1016,6 +1028,10 @@ model SalaryRun {
 
   lines SalaryRunLine[]
 
+  // 013-salary-advances: the advances this run recovered when it was
+  // finalised. Empty on a draft — a draft recovers nothing.
+  advanceSettlements SalaryAdvanceSettlement[]
+
   // LOAD-BEARING: `version` in the key is what makes two live versions of one
   // month unrepresentable, and what makes two admins regenerating at once
   // produce one winner and one P2002 rather than a silent overwrite — exactly
@@ -1055,4 +1071,129 @@ model SalaryRunLine {
   @@unique([salaryRunId, userId])
   @@index([companyId, userId])
   @@map("salary_run_lines")
+}
+
+// ---------------------------------------------------------------------------
+// Salary advances (013-salary-advances)
+// ---------------------------------------------------------------------------
+
+/// Money paid to an employee ahead of their salary, and the month it is
+/// recovered from.
+///
+/// **A debit in a two-table ledger.** This row records what was taken; its
+/// `settlements` record what has since been recovered. Outstanding is
+/// therefore `amount - sum(settlements.amount)` — derived, never overwritten.
+/// That is what lets a month recover only part of an advance and carry the
+/// rest forward without rewriting a single figure, and it is why a finalised
+/// run's deduction can be frozen as rows the way its gross is frozen as a
+/// column (FR-028, Constitution rule 4).
+///
+/// `periodYear`/`periodMonth` address the salary month this is recovered
+/// from, derived server-side from `advanceDate` through `CompanyClock` — the
+/// same two-int addressing SalaryRun uses, for the same reason.
+///
+/// `monthlySalarySnapshot` exists because `User.monthlySalary` is a plain
+/// mutable field with no history, unlike the effective-dated half-day rate.
+/// Without the snapshot, editing a user would silently rewrite what every
+/// past advance was judged against.
+model SalaryAdvance {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id])
+
+  periodYear  Int @map("period_year")
+  periodMonth Int @map("period_month")
+
+  advanceDate DateTime @map("advance_date") @db.Date
+  amount      Decimal  @db.Decimal(12, 2)
+
+  /// Free text, and therefore redacted out of every log line by
+  /// `deep-redact.ts` (Constitution rule 9). Mandatory only when the admin
+  /// recorded this above the available balance — the reason they overrode it
+  /// is the whole value of the record.
+  note String?
+
+  /// True when this was recorded above the available balance with the
+  /// admin's explicit acknowledgement. Server-set from the balance it
+  /// computed itself, never from the client's opinion of the balance.
+  exceededBalance Boolean @default(false) @map("exceeded_balance")
+
+  /// `User.monthlySalary` as it stood at the moment of recording. Null when
+  /// the employee had no monthly salary on record — which is NOT the same as
+  /// zero, and must never be rendered as zero.
+  monthlySalarySnapshot Decimal? @map("monthly_salary_snapshot") @db.Decimal(12, 2)
+
+  status SalaryAdvanceStatus @default(OUTSTANDING)
+
+  // The one permitted mutation on this row, and only while nothing has been
+  // settled against it — recovered money cannot be un-recovered by editing a
+  // row. Same posture as Attendance's `isActive` flip: a reversal is a
+  // recorded decision with an actor and a reason, not an erasure.
+  voidedByUserId String?   @map("voided_by_user_id")
+  voidedAt       DateTime? @map("voided_at")
+  voidReason     String?   @map("void_reason")
+
+  recordedByUserId String   @map("recorded_by_user_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  settlements SalaryAdvanceSettlement[]
+
+  @@index([companyId, userId, periodYear, periodMonth])
+  @@index([companyId, status])
+  @@map("salary_advances")
+}
+
+/// One act of recovery: this much of this advance came out of this run.
+///
+/// **Written once, never updated, and only by finalisation.** A draft run
+/// recovers nothing, so it has no rows here — which is exactly why a draft's
+/// net pay is a projection and a finalised run's net pay is a fact.
+///
+/// Several rows may point at one advance (recovered across months), and
+/// several at one run (one per advance it recovered). Their sum against an
+/// advance can never exceed that advance's `amount`, and their sum against an
+/// employee within a run can never exceed that employee's `SalaryRunLine.amount`
+/// — the cap that makes negative pay unrepresentable.
+model SalaryAdvanceSettlement {
+  id        String @id @default(uuid())
+  companyId String @map("company_id")
+
+  salaryAdvanceId String        @map("salary_advance_id")
+  advance         SalaryAdvance @relation(fields: [salaryAdvanceId], references: [id])
+
+  salaryRunId String    @map("salary_run_id")
+  salaryRun   SalaryRun @relation(fields: [salaryRunId], references: [id])
+
+  /// Denormalised from the advance so the per-employee cap can be enforced
+  /// and the run's deduction read without a join back through the advance.
+  userId String @map("user_id")
+
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  /// False once a LATER VERSION of the same month has restated the recovery.
+  ///
+  /// A salary run is versioned: finalising v2 of November supersedes v1 as
+  /// the statement for that month. Without this flag the two versions'
+  /// recoveries would SUM rather than replace — v1 recovers ₹4,000, v2 then
+  /// recovers only what is left, and an admin paying against v2 hands over
+  /// money the month's gross had already been consumed by.
+  ///
+  /// Append-only, exactly as `Attendance` does it: the row is never deleted
+  /// and its `amount` never changes; only this flag flips, and
+  /// `supersededByRunId` records which run did it.
+  ///
+  /// **Reads split on this, deliberately.** Anything describing the ledger
+  /// NOW — outstanding, available balance, what a future run can recover —
+  /// counts active rows only. Anything describing what a PARTICULAR RUN did
+  /// counts every row of that run regardless, because a finalised run's
+  /// figures must not move once written (FR-028, BR-24).
+  isActive           Boolean @default(true) @map("is_active")
+  supersededByRunId  String? @map("superseded_by_run_id")
+
+  @@index([companyId, salaryRunId])
+  @@index([companyId, salaryAdvanceId, isActive])
+  @@map("salary_advance_settlements")
 }

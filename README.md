@@ -577,6 +577,28 @@ DATABASE_URL="postgresql://postgres:<pwd>@localhost:5432/field_sales" pnpm exec 
 
 Prisma only ever reads `DATABASE_URL`, which is why the privileged connection is passed inline for this command rather than kept as a second variable.
 
+### ⚠️ Never pass a real database to `--shadow-database-url`
+
+`prisma migrate diff --from-migrations …` and `migrate dev` both **reset** whatever database they are given as the shadow: they drop its contents and replay the migrations into it. Handing them `DATABASE_URL` or `MIGRATE_DATABASE_URL` therefore destroys every row in the real database, and leaves it in a state that looks fine — the tables are all there, replayed — until `migrate deploy` fails with **P3005** because `_prisma_migrations` is gone with everything else.
+
+This happened once during `013-salary-advances` and cost the local dataset. If you need a drift check, create a throwaway database for it:
+
+```bash
+createdb field_sales_shadow
+cd apps/api && pnpm exec prisma migrate diff \
+  --from-migrations prisma/migrations \
+  --to-schema-datamodel prisma/schema.prisma \
+  --shadow-database-url "postgresql://postgres:<pwd>@localhost:5432/field_sales_shadow"
+```
+
+To recover a database this has already hit, mark the replayed migrations as applied rather than wiping it again:
+
+```bash
+for m in $(ls prisma/migrations | grep -v migration_lock); do
+  DATABASE_URL="<privileged>" pnpm exec prisma migrate resolve --applied "$m"
+done
+```
+
 ### A query returns nothing, or a `404` on a row that plainly exists
 
 Almost always RLS. Either `app.company_id` was never set for the request, or — the subtle case — the code is running **outside a transaction**. `set_config(..., true)` is *transaction-local*, so on a `@Public()` route (which has no CLS transaction) the setting is gone by the next statement and every row disappears. Open an explicit `prisma.$transaction` and set the config inside it.
@@ -609,13 +631,14 @@ A JS-only change needs a Metro reload, not a rebuild. A change to native code, a
 
 ## Build Order
 
-Slices are vertical — migration, API and screens together. Built so far: `001` … `012`, under `specs/`.
+Slices are vertical — migration, API and screens together. Built so far: `001` … `013`, under `specs/`.
 
 ```
 001-company-user-auth    002-shops-crud          003-beat-plans-crud
 004-brands-reasons-crud  005-executive-dashboard 006-visit-outcomes
 007-extra-shops          008-my-visits           009-my-totals
 010-manager-app          011-admin-visits        012-monthly-salary-run
+013-salary-advances
 ```
 
 Remaining: notifications, reports and CSV export, and hardening.

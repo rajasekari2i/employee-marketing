@@ -717,6 +717,61 @@ model SalaryRunLine {
   @@index([companyId, userId])
 }
 
+// 013-salary-advances. A two-table ledger: SalaryAdvance is the debit,
+// SalaryAdvanceSettlement is the credit. Outstanding is
+// `amount - sum(settlements)` — derived on read, never stored. That is what
+// lets a month recover only part of an advance, carry the rest forward
+// without rewriting anything, and freeze a finalised run's deduction as ROWS
+// the way its gross is frozen as a column (D-xx / BR-24).
+//
+// Note the enum has no SETTLED member: how much is recovered is a sum, and a
+// status column would be a second home for that truth.
+enum SalaryAdvanceStatus { OUTSTANDING VOIDED }
+
+model SalaryAdvance {
+  id                    String              @id @default(uuid())
+  companyId             String
+  userId                String
+  periodYear            Int                                   // the salary month it is recovered from,
+  periodMonth           Int                                   // derived server-side from advanceDate
+  advanceDate           DateTime            @db.Date
+  amount                Decimal             @db.Decimal(12, 2)
+  note                  String?                               // free text — redacted from logs
+  exceededBalance       Boolean             @default(false)    // set from the SERVER's balance
+  monthlySalarySnapshot Decimal?            @db.Decimal(12, 2) // User.monthlySalary has no history
+  status                SalaryAdvanceStatus @default(OUTSTANDING)
+  voidedByUserId        String?
+  voidedAt              DateTime?
+  voidReason            String?                               // free text — redacted from logs
+  recordedByUserId      String
+  createdAt             DateTime            @default(now())
+  settlements           SalaryAdvanceSettlement[]
+  @@index([companyId, userId, periodYear, periodMonth])
+  @@index([companyId, status])
+}
+
+model SalaryAdvanceSettlement {
+  id              String        @id @default(uuid())
+  companyId       String
+  salaryAdvanceId String
+  advance         SalaryAdvance @relation(fields: [salaryAdvanceId], references: [id])
+  salaryRunId     String
+  salaryRun       SalaryRun     @relation(fields: [salaryRunId], references: [id])
+  userId          String                                      // denormalised, for the per-employee cap
+  amount          Decimal       @db.Decimal(12, 2)
+  createdAt       DateTime      @default(now())
+  @@index([companyId, salaryRunId])
+  @@index([companyId, salaryAdvanceId])
+}
+// No ON DELETE CASCADE on either FK, unlike SalaryRunLine: a draft run is
+// replaceable, but a settlement records money that actually came out of
+// someone's pay. Two caps are enforced in SalaryAdvanceService.settleForRun
+// rather than in SQL, because each is a sum over a set the writer already
+// holds in the transaction: settlements against one advance never exceed its
+// amount, and settlements against one employee within one run never exceed
+// that employee's SalaryRunLine.amount — which is what makes negative pay
+// unrepresentable.
+
 model AuditEvent {
   id            String   @id @default(uuid())
   companyId     String?
@@ -832,7 +887,11 @@ All routes under `/api/v1`. Commands take `Idempotency-Key`. Lists take `?cursor
 | POST | `/visits/:id/review` | Manager | accept or request revisit |
 | POST | `/orders/:id/deliver` | Manager, Admin | marks delivered |
 | GET | `/attendance?date=` · POST `/attendance` | Manager, Admin | upsert creates an amendment |
-| GET | `/salary-runs` · POST `/salary-runs` · POST `/salary-runs/:id/finalise` | Company Admin | |
+| GET | `/salary-runs` · POST `/salary-runs` · POST `/salary-runs/:id/finalise` | Company Admin | finalise also recovers advances, in the same transaction |
+| GET | `/salary-runs/:id/lines/:userId` | Company Admin | the employee detail; mints the payslip token |
+| GET | `/salary-runs/:id/payslip/:userId.pdf?token=` | any with the signed token | streamed, never stored |
+| GET | `/salary-advances/employees` · GET `/salary-advances/employees/:userId` | Company Admin | the roster and one person's balance + history |
+| POST | `/salary-advances` · POST `/salary-advances/:id/void` | Company Admin | both idempotent and audited |
 | GET | `/reports/previous-day?date=` | Manager, Admin | |
 | GET | `/reports/executive-totals?from=&to=` | all, scoped | |
 | GET | `/reports/shop-history/:shopId` | Manager, Admin | |
