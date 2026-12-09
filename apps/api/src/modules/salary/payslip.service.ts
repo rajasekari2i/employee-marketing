@@ -72,6 +72,100 @@ function describeUnpaidDay(day: {
     : `${SESSION_LABEL[day.span] ?? day.span.toLowerCase()} half day ${statuses}`;
 }
 
+/**
+ * One palette for the whole document.
+ *
+ * On screen a grey that is slightly off can be explained away by a hover
+ * state or a theme; on paper there is nothing to explain it, so the payslip
+ * uses a fixed six-value ramp and nothing else.
+ */
+const INK = '#141A26';
+const BODY = '#3A4353';
+const MUTED = '#5A6474';
+const ON_DARK = '#FFFFFF';
+const ON_DARK_MUTED = '#A6B0C2';
+const RULE = '#D9DEE7';
+const HAIRLINE = '#ECEFF4';
+const PANEL = '#F5F7FA';
+/** Every figure that reduces pay, so a reader can find the subtractions without reading a word. */
+const DEDUCTION = '#6B3904';
+
+/**
+ * The width every amount right-aligns inside.
+ *
+ * The figures used to be right-aligned against the page margin with their
+ * labels at the left one, which on A4 puts 400pt of white space between a
+ * label and the number it names — two columns that happen to share a
+ * baseline rather than a table. Pinning both to one narrow column is what
+ * makes the subtraction followable down the page.
+ */
+const AMOUNT_COLUMN = 120;
+
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/**
+ * `2026-11-10` -> `10 Nov 2026`.
+ *
+ * Deliberately the same transformation as the mobile `formatDate`, so a date
+ * an admin reads on the detail screen and the same date on the printed
+ * payslip are not two different-looking facts.
+ */
+function formatDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split('-');
+  if (!year || !month || !day) return isoDate;
+  return `${Number(day)} ${MONTH_LABELS[Number(month) - 1] ?? month} ${year}`;
+}
+
+/**
+ * `15000.00` -> `Rs. 15,000.00`, Indian digit grouping.
+ *
+ * Grouping is a readability fix, not decoration: ungrouped, `Rs.13500.00`
+ * and `Rs.135000.00` differ by one glyph in the middle of a run of digits,
+ * which is not a difference anyone catches on a document about their own pay.
+ *
+ * The decimal arrives as a STRING and is regrouped as text — it is never
+ * parsed into a number. The server owns every figure here (Constitution rule
+ * 1), and a float round-trip is exactly what a payslip cannot tolerate.
+ */
+function money(value: string): string {
+  const isNegative = value.startsWith('-');
+  const unsigned = isNegative ? value.slice(1) : value;
+  const [whole = '0', fraction = '00'] = unsigned.split('.');
+  const head = whole.length > 3 ? whole.slice(0, -3) : '';
+  const tail = whole.length > 3 ? whole.slice(-3) : whole;
+  // Indian grouping: the last three digits, then pairs. `12345678.00` ->
+  // `1,23,45,678.00`.
+  const grouped = head
+    ? `${head.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${tail}`
+    : tail;
+  return `${isNegative ? MINUS : ''}${CURRENCY} ${grouped}.${fraction.padEnd(2, '0').slice(0, 2)}`;
+}
+
+/** The same figure written as what it takes away: `-Rs. 1,500.00`. */
+function deduction(value: string): string {
+  return `${MINUS}${money(value)}`;
+}
+
+/** `MORNING` -> `morning half day`, `FULL` -> `full day`. */
+function describeSpan(span: string): string {
+  return span === 'FULL'
+    ? 'full day'
+    : `${SESSION_LABEL[span] ?? span.toLowerCase()} half day`;
+}
+
 export interface PayslipTokenClaims {
   runId: string;
   userId: string;
@@ -198,6 +292,14 @@ export class PayslipService {
    * **Carries exactly what the detail screen shows and no figure that is not
    * visible there** (FR-041). A draft is watermarked, because a draft handed
    * to an employee must not read as a final statement of pay (FR-042).
+   *
+   * The shape is a banded header, a panel of the four facts the rest of the
+   * page depends on, then one table per thing an employee might dispute.
+   * What it replaced was a flat run of `text()` calls: a formula line, a
+   * rate-period line that restated the same month in different units, and
+   * labels pinned to the left margin with their figures pinned to the right.
+   * Every figure was correct and the page was still unreadable, which is the
+   * only kind of layout bug that matters on a pay document.
    */
   render(detail: SalaryLineDetailView, companyName: string): Promise<Buffer> {
     return new Promise((resolve, reject) => {
@@ -209,96 +311,87 @@ export class PayslipService {
 
       const isDraft = detail.run.status === 'DRAFT';
 
-      // The draft watermark goes down FIRST, so the content sits over it and
-      // stays readable. A draft payslip must be unmistakable at a glance.
+      // On EVERY page, not just the first: an itemised month runs to two
+      // pages, and an unwatermarked second page is exactly the one that gets
+      // photographed and forwarded.
       if (isDraft) {
-        doc.save();
-        doc
-          .fontSize(72)
-          .fillColor('#E6EAF1')
-          .rotate(-35, { origin: [300, 400] })
-          .text('DRAFT', 80, 360, { align: 'center' });
-        doc.restore();
-
-        // `save`/`restore` carry the GRAPHICS state — not the text cursor.
-        // Writing 72pt "DRAFT" at y=360 left `doc.y` near 450, so every
-        // draft payslip began halfway down an otherwise empty page. Putting
-        // the cursor back on the top margin is the whole fix; it is
-        // unconditional below only to keep one code path.
-        doc.x = doc.page.margins.left;
-        doc.y = doc.page.margins.top;
+        doc.on('pageAdded', () => this.watermark(doc));
+        this.watermark(doc);
       }
 
-      doc.fillColor('#141A26').fontSize(18).text(companyName);
-      doc
-        .fontSize(13)
-        .fillColor('#5A6474')
-        .text(`Payslip · ${detail.period.label}`);
-      doc.moveDown(1);
+      this.header(doc, companyName, detail, isDraft);
 
-      doc.fontSize(16).fillColor('#141A26').text(detail.employeeName);
-      doc
-        .fontSize(10)
-        .fillColor('#5A6474')
-        .text(`${isDraft ? 'Draft' : 'Finalised'} · v${detail.run.version}`);
-      doc.moveDown(1);
-
-      doc
-        .fontSize(11)
-        .fillColor('#141A26')
-        .text('salary = payable half-days × half-day rate');
-      doc.moveDown(0.5);
-
-      for (const entry of detail.breakdown) {
-        const rate =
-          entry.rate === null ? 'no rate on file' : `${CURRENCY}${entry.rate}`;
-        doc
-          .fontSize(10)
-          .fillColor(entry.rate === null ? '#6B3904' : '#3A4353')
-          .text(
-            `${entry.from} – ${entry.to}  ·  ${entry.units} half-days × ${rate} = ${CURRENCY}${entry.amount}`,
-          );
-      }
-
-      doc.moveDown(0.8);
+      // The half-day rate, which the removed formula line used to carry.
+      // Folded into the facts panel instead of printed as an equation: an
+      // employee wants to know what a half-day is worth, not to be shown the
+      // multiplication.
+      const rates = [
+        ...new Set(
+          detail.breakdown
+            .map((entry) => entry.rate)
+            .filter((rate): rate is string => rate !== null),
+        ),
+      ];
+      const firstRate = rates[0];
+      const periodFrom = detail.breakdown[0]?.from;
+      const periodTo = detail.breakdown[detail.breakdown.length - 1]?.to;
+      this.factsPanel(doc, [
+        ['Employee', detail.employeeName],
+        [
+          'Period',
+          periodFrom && periodTo
+            ? `${formatDate(periodFrom)} - ${formatDate(periodTo)}`
+            : detail.period.label,
+        ],
+        [
+          'Half-day rate',
+          rates.length === 0
+            ? 'No rate on file'
+            : rates.length === 1 && firstRate
+              ? money(firstRate)
+              : 'Changed in month',
+        ],
+        ['Payable half-days', formatUnits(detail.payableUnits)],
+      ]);
 
       // The salary calculation, read top to bottom as a subtraction:
       //
-      //   Total salary for November 2026       Rs.24,000.00
-      //   Less unpaid leave and absence (3)    -Rs.1,200.00
-      //   Less sessions not marked (39)       -Rs.15,600.00
-      //   Earned                                Rs.7,200.00
-      //   Less advance collected               -Rs.4,000.00
-      //   Salary to pay                         Rs.3,200.00
+      //   Total salary for November 2026        Rs. 15,000.00
+      //   Less unpaid leave and absence (6)      -Rs. 1,500.00
+      //   Less sessions not marked (39)         -Rs. 15,600.00
+      //   Earned                                Rs. 13,500.00
+      //   Less advance collected (2)             -Rs. 4,000.00
+      //   SALARY TO PAY                          Rs. 9,500.00
       //
       // `Earned` is the run's own `amount` — the figure board 4.13 shows as
       // the gross — and it is kept visible rather than folded away so an
       // admin can reconcile the payslip against the run screen line by line.
       // The two subtractions either side of it are what the employee asks
       // about. It drops out entirely when neither subtraction applies.
-      this.calcLine(
+      this.heading(doc, 'Salary calculation');
+      this.amountRow(
         doc,
         `Total salary for ${detail.period.label}`,
-        `${CURRENCY}${detail.fullMonthAmount}`,
+        money(detail.fullMonthAmount),
       );
       if (detail.unpaidLeaveAmount !== '0.00') {
-        this.calcLine(
+        this.amountRow(
           doc,
           `Less unpaid leave and absence (${formatUnits(detail.unpaidLeaveUnits)} half-days)`,
-          `${MINUS}${CURRENCY}${detail.unpaidLeaveAmount}`,
-          '#6B3904',
+          deduction(detail.unpaidLeaveAmount),
+          { color: DEDUCTION },
         );
       }
       // Its own line, never folded into the one above. Both reduce pay the
       // same way, but "you were away" and "nobody wrote down whether you
       // were" are different accusations, and only one of them is about the
-      // employee. The itemised list further down is what this line points at.
+      // employee. The itemised table further down is what this line points at.
       if (detail.unmarkedAmount !== '0.00') {
-        this.calcLine(
+        this.amountRow(
           doc,
           `Less sessions not marked (${formatUnits(detail.unmarkedUnits)} half-days)`,
-          `${MINUS}${CURRENCY}${detail.unmarkedAmount}`,
-          '#6B3904',
+          deduction(detail.unmarkedAmount),
+          { color: DEDUCTION },
         );
       }
       // Suppressed when nothing was deducted above it: for an employee
@@ -309,138 +402,158 @@ export class PayslipService {
         detail.unpaidLeaveAmount !== '0.00' ||
         detail.unmarkedAmount !== '0.00'
       ) {
-        this.calcLine(
-          doc,
-          'Earned',
-          `${CURRENCY}${detail.amount}`,
-          '#141A26',
-          12,
-        );
+        this.amountRow(doc, 'Earned', money(detail.amount), {
+          bold: true,
+          color: INK,
+        });
       }
 
       // Shown only when there is something to show: a payslip for someone
       // who took no advance should look exactly as it did before this
       // feature existed, not carry a row of zeroes.
       if (detail.advanceDeducted !== '0.00') {
-        this.calcLine(
+        const count = detail.advancesCollected.length;
+        this.amountRow(
           doc,
-          'Less advance collected',
-          `${MINUS}${CURRENCY}${detail.advanceDeducted}`,
-          '#6B3904',
+          count > 0
+            ? `Less advance collected (${count})`
+            : 'Less advance collected',
+          deduction(detail.advanceDeducted),
+          { color: DEDUCTION },
         );
       }
 
-      doc.moveDown(0.2);
-      this.calcLine(
-        doc,
-        'Salary to pay',
-        `${CURRENCY}${detail.netAmount}`,
-        '#141A26',
-        15,
-      );
+      this.amountRow(doc, 'Salary to pay', money(detail.netAmount), {
+        bold: true,
+        color: INK,
+        size: 12.5,
+        fill: PANEL,
+        rule: true,
+      });
 
       if (detail.advancesAreProjected && detail.advanceDeducted !== '0.00') {
         // A draft recovers nothing yet, so this figure is what finalising
         // WOULD take. Saying so matters more on a document that leaves the
         // building than anywhere on screen.
-        doc
-          .fontSize(9)
-          .fillColor('#5A6474')
-          .text(
-            'Advance recovery is provisional until the month is finalised.',
-            { align: 'right' },
-          );
+        this.note(
+          doc,
+          'Advance recovery is provisional until the month is finalised.',
+        );
       }
-      doc.moveDown(1);
 
-      // **One line per DAY, not per session.** `2026-11-21 · MORNING ·
+      // Only when the rate actually moved mid-month, or one is missing. The
+      // single-rate case is already stated in the facts panel, and repeating
+      // it as a one-row table is what made the old document restate the same
+      // month twice in two different units.
+      if (rates.length > 1 || detail.breakdown.some((e) => e.rate === null)) {
+        this.heading(doc, 'Rate periods');
+        // One label, not a date column and a description column: a full
+        // `1 Nov 2026 - 14 Nov 2026` does not fit the date column the dated
+        // tables below use, and squeezing it in wrapped the row into the
+        // one under it.
+        for (const entry of detail.breakdown) {
+          this.amountRow(
+            doc,
+            entry.rate === null
+              ? `${formatDate(entry.from)} - ${formatDate(entry.to)}  ·  ${formatUnits(entry.units)} half-days, no rate on file`
+              : `${formatDate(entry.from)} - ${formatDate(entry.to)}  ·  ${formatUnits(entry.units)} half-days at ${money(entry.rate)}`,
+            money(entry.amount),
+            { color: entry.rate === null ? DEDUCTION : BODY },
+          );
+        }
+      }
+
+      // Itemised the same way the deductions are — which day, how much —
+      // because "Rs. 4,000 was taken off your pay" is a claim an employee is
+      // entitled to see the working for. The calculation above carries only
+      // the total.
+      if (detail.advancesCollected.length > 0) {
+        this.heading(
+          doc,
+          'Advances collected',
+          detail.advancesCollected.length,
+        );
+        for (const item of detail.advancesCollected) {
+          this.listRow(
+            doc,
+            formatDate(item.advanceDate),
+            item.note ?? 'Advance',
+            money(item.amount),
+          );
+        }
+        this.amountRow(
+          doc,
+          'Total advance collected',
+          money(detail.advanceDeducted),
+          { bold: true, color: INK },
+        );
+      }
+
+      // **One row per DAY, not per session.** `2026-11-21 · MORNING ·
       // ABSENT` and `2026-11-21 · EVENING · ABSENT` describe one fact — the
       // person was away that day — and a month of paired lines buries it.
-      this.section(doc, 'Unpaid leave and absence', detail.unpaidDays.length);
-      for (const day of detail.unpaidDays) {
-        doc
-          .fontSize(10)
-          .fillColor('#3A4353')
-          .text(`${day.businessDate} · ${describeUnpaidDay(day)}`);
+      this.heading(doc, 'Unpaid leave and absence', detail.unpaidDays.length);
+      if (detail.unpaidDays.length === 0) {
+        this.emptyRow(doc, 'None');
       }
-
-      // **Holidays only; weekly offs are not listed.** A weekly off is the
-      // ordinary shape of the week rather than an event, and four or five of
-      // them a month crowded out the lines an employee actually reads. Both
-      // are still paid and both still appear on the detail SCREEN, where
-      // FR-035 wants the paid non-working days visible — this is the
-      // document, not the audit view.
-      const holidays = detail.paidNonWorking.filter(
-        (row) => row.status === 'HOLIDAY',
-      );
-      this.section(doc, 'Paid holidays', holidays.length);
-      for (const row of holidays) {
-        doc
-          .fontSize(10)
-          .fillColor('#3A4353')
-          .text(`${row.businessDate} · ${row.session} · holiday (paid)`);
+      for (const day of detail.unpaidDays) {
+        this.listRow(doc, formatDate(day.businessDate), describeUnpaidDay(day));
       }
 
       // Points at what the "sessions not marked" deduction above charged
       // for — days nobody opened the sheet on AND half-days missing from a
       // day that was partly marked. Listing only the second kind, as this
-      // did, left the document deducting for 40 half-days and reporting
-      // "none".
+      // once did, left the document deducting for 40 half-days and
+      // reporting "none".
+      //
+      // Paid holidays used to follow this and no longer do: they take
+      // nothing away, so on a document whose job is explaining what was
+      // taken away they were a section reading "none" more often than not.
+      // They remain on the detail SCREEN, which is the audit view (FR-035).
+      //
+      // The count is the number of ROWS below it, not the number of
+      // half-days: a heading reading `(3)` above two lines is a figure a
+      // reader has to stop and reconcile. The half-day total is already on
+      // the deduction line in the calculation, where it is the thing being
+      // charged for.
       const unmarkedCount =
-        detail.unrecordedDays.length * 2 + detail.unmarkedSessions.length;
-      this.section(doc, 'Sessions not marked', unmarkedCount);
-      if (detail.unrecordedDays.length > 0) {
-        doc
-          .fontSize(10)
-          .fillColor('#3A4353')
-          .text(
-            `${detail.unrecordedDays.length} ${detail.unrecordedDays.length === 1 ? 'day' : 'days'} with no attendance recorded: ${detail.unrecordedDays.join(', ')}`,
-          );
+        detail.unrecordedDays.length + detail.unmarkedSessions.length;
+      this.heading(doc, 'Sessions not marked', unmarkedCount);
+      if (unmarkedCount === 0) {
+        this.emptyRow(doc, 'None');
+      }
+      for (const date of detail.unrecordedDays) {
+        this.listRow(
+          doc,
+          formatDate(date),
+          'full day - no attendance recorded',
+        );
       }
       for (const row of detail.unmarkedSessions) {
-        doc
-          .fontSize(10)
-          .fillColor('#3A4353')
-          .text(`${row.businessDate} · ${row.session} · not marked`);
-      }
-
-      // Itemised the same way late arrivals are — which day, how much —
-      // because "₹4,000 was taken off your pay" is a claim an employee is
-      // entitled to see the working for. The calculation above carries only
-      // the total.
-      if (detail.advancesCollected.length > 0) {
-        doc.moveDown(0.5);
-        doc.fontSize(11).fillColor('#6B3904').text('Advances collected');
-        for (const item of detail.advancesCollected) {
-          doc
-            .fontSize(10)
-            .fillColor('#3A4353')
-            .text(`${item.advanceDate} · ${CURRENCY}${item.amount}`);
-        }
-        doc
-          .fontSize(10)
-          .fillColor('#3A4353')
-          .text(
-            `Total advance collected  ${CURRENCY}${detail.advanceDeducted}`,
-          );
+        this.listRow(
+          doc,
+          formatDate(row.businessDate),
+          `${describeSpan(row.session)} - not marked`,
+        );
       }
 
       if (detail.lateSessions.length > 0) {
-        doc.moveDown(0.5);
-        doc.fontSize(11).fillColor('#6B3904').text('Late arrivals');
+        this.heading(doc, 'Late arrivals', detail.lateSessions.length);
         for (const row of detail.lateSessions) {
-          doc
-            .fontSize(10)
-            .fillColor('#3A4353')
-            .text(`${row.businessDate} · ${row.session} · ${row.latenessFlag}`);
+          this.listRow(
+            doc,
+            formatDate(row.businessDate),
+            `${describeSpan(row.session)} - ${row.latenessFlag.toLowerCase().replace(/_/g, ' ')}`,
+          );
         }
         // LOAD-BEARING, not a nicety. This is the one document an employee
         // reads unaided, and seeing a lateness flag beside a pay figure
         // invites exactly the wrong inference (BUS-18, OD-01, FR-018).
-        doc
-          .fontSize(10)
-          .fillColor('#6B3904')
-          .text('Lateness is recorded for review and does not reduce pay.');
+        this.note(
+          doc,
+          'Lateness is recorded for review and does not reduce pay.',
+          { align: 'left', color: DEDUCTION },
+        );
       }
 
       doc.end();
@@ -448,37 +561,403 @@ export class PayslipService {
   }
 
   /**
-   * One right-aligned row of the salary calculation: a label on the left and
-   * a figure on the right, on the same baseline.
+   * The draft wash, drawn under everything else so the content stays
+   * readable over it.
+   *
+   * `save`/`restore` carry the GRAPHICS state — not the text cursor. Writing
+   * 78pt "DRAFT" halfway down the page leaves `doc.y` there, so every draft
+   * payslip used to begin halfway down an otherwise empty page. Putting the
+   * cursor back on the top margin is the whole fix.
+   */
+  private watermark(doc: PDFKit.PDFDocument): void {
+    doc.save();
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(78)
+      .fillColor('#EDF0F5')
+      .rotate(-35, { origin: [300, 420] })
+      .text('DRAFT', 60, 380, {
+        align: 'center',
+        width: 480,
+        lineBreak: false,
+      });
+    doc.restore();
+
+    doc.x = doc.page.margins.left;
+    doc.y = doc.page.margins.top;
+  }
+
+  /** Company and period on a dark band — the one piece of the page that says what the document is before anything is read. */
+  private header(
+    doc: PDFKit.PDFDocument,
+    companyName: string,
+    detail: SalaryLineDetailView,
+    isDraft: boolean,
+  ): void {
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const top = doc.y;
+    const height = 70;
+
+    doc
+      .save()
+      .rect(left, top, right - left, height)
+      .fill(INK)
+      .restore();
+
+    doc.font('Helvetica-Bold').fontSize(17).fillColor(ON_DARK);
+    doc.text(
+      this.fit(doc, companyName, right - left - 230),
+      left + 18,
+      top + 18,
+      {
+        lineBreak: false,
+      },
+    );
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(ON_DARK_MUTED)
+      .text('PAYSLIP', left + 18, top + 45, {
+        characterSpacing: 1.6,
+        lineBreak: false,
+      });
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(13)
+      .fillColor(ON_DARK)
+      .text(detail.period.label, right - 218, top + 20, {
+        width: 200,
+        align: 'right',
+        lineBreak: false,
+      });
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor(ON_DARK_MUTED)
+      .text(
+        `${isDraft ? 'Draft' : 'Finalised'} · v${detail.run.version}`,
+        right - 218,
+        top + 45,
+        { width: 200, align: 'right', lineBreak: false },
+      );
+
+    doc.x = left;
+    doc.y = top + height + 18;
+  }
+
+  /**
+   * The facts the rest of the page leans on — who, which month, what a
+   * half-day is worth, how many were payable — in one bordered panel.
+   *
+   * Two columns rather than four stacked lines because these are read in
+   * pairs: name against period, rate against half-day count.
+   */
+  private factsPanel(
+    doc: PDFKit.PDFDocument,
+    pairs: Array<[string, string]>,
+  ): void {
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const columns = 2;
+    const rows = Math.ceil(pairs.length / columns);
+    const rowHeight = 36;
+    const height = rows * rowHeight + 8;
+    const top = doc.y;
+    const columnWidth = (right - left) / columns;
+
+    doc.save();
+    doc
+      .roundedRect(left, top, right - left, height, 6)
+      .lineWidth(0.8)
+      .fillAndStroke(PANEL, RULE);
+    doc.restore();
+
+    pairs.forEach(([label, value], index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      const x = left + 18 + column * columnWidth;
+      const y = top + 12 + row * rowHeight;
+      const width = columnWidth - 30;
+
+      doc
+        .font('Helvetica')
+        .fontSize(7.5)
+        .fillColor(MUTED)
+        .text(label.toUpperCase(), x, y, {
+          characterSpacing: 0.9,
+          width,
+          lineBreak: false,
+        });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(INK);
+      doc.text(this.fit(doc, value, width), x, y + 12, {
+        width,
+        lineBreak: false,
+      });
+    });
+
+    doc.x = left;
+    doc.y = top + height;
+  }
+
+  /** A small-caps section label with a rule under it, and the count of what follows. */
+  private heading(
+    doc: PDFKit.PDFDocument,
+    title: string,
+    count?: number,
+  ): void {
+    this.ensureSpace(doc, 60);
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const y = doc.y + 18;
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.5)
+      .fillColor(MUTED)
+      .text(
+        count === undefined
+          ? title.toUpperCase()
+          : `${title.toUpperCase()} (${count})`,
+        left,
+        y,
+        { characterSpacing: 1, width: right - left, lineBreak: false },
+      );
+
+    const ruleY = y + 14;
+    doc
+      .save()
+      .moveTo(left, ruleY)
+      .lineTo(right, ruleY)
+      .lineWidth(1)
+      .strokeColor(RULE)
+      .stroke()
+      .restore();
+
+    doc.x = left;
+    doc.y = ruleY + 7;
+  }
+
+  /**
+   * One row of the salary calculation: a label on the left, a figure
+   * right-aligned inside {@link AMOUNT_COLUMN}, on one baseline, with a
+   * hairline under it.
    *
    * Drawn as two positioned `text` calls rather than one right-aligned
    * string, because pdfkit right-aligns the WHOLE string — label and all —
    * which left the figures ragged and unreadable as a column. A payslip's
    * numbers have to line up or the subtraction cannot be followed.
    */
-  private calcLine(
+  private amountRow(
     doc: PDFKit.PDFDocument,
     label: string,
     value: string,
-    color = '#3A4353',
-    size = 11,
+    opts: {
+      bold?: boolean;
+      color?: string;
+      size?: number;
+      fill?: string;
+      rule?: boolean;
+    } = {},
   ): void {
+    const size = opts.size ?? 10.5;
+    const height = size + 15;
+    this.ensureSpace(doc, height);
+
     const left = doc.page.margins.left;
-    const width = doc.page.width - left - doc.page.margins.right;
-    const y = doc.y;
-    doc.fontSize(size).fillColor(color).text(label, left, y, { width });
-    doc.fontSize(size).fillColor(color).text(value, left, y, {
-      width,
-      align: 'right',
+    const right = doc.page.width - doc.page.margins.right;
+    const top = doc.y;
+    const font = opts.bold ? 'Helvetica-Bold' : 'Helvetica';
+    const color = opts.color ?? BODY;
+
+    if (opts.fill) {
+      doc
+        .save()
+        .rect(left, top, right - left, height)
+        .fill(opts.fill)
+        .restore();
+    }
+    if (opts.rule) {
+      doc
+        .save()
+        .moveTo(left, top)
+        .lineTo(right, top)
+        .lineWidth(1)
+        .strokeColor(RULE)
+        .stroke()
+        .restore();
+    }
+
+    doc.font(font).fontSize(size);
+    const textY = top + (height - doc.currentLineHeight()) / 2;
+    doc.fillColor(color).text(label, left + 10, textY, {
+      width: right - left - AMOUNT_COLUMN - 22,
+      lineBreak: false,
     });
+    doc.font(font).fontSize(size).fillColor(color);
+    doc.text(value, right - AMOUNT_COLUMN - 10, textY, {
+      width: AMOUNT_COLUMN,
+      align: 'right',
+      lineBreak: false,
+    });
+
+    if (!opts.fill) {
+      doc
+        .save()
+        .moveTo(left, top + height)
+        .lineTo(right, top + height)
+        .lineWidth(0.7)
+        .strokeColor(HAIRLINE)
+        .stroke()
+        .restore();
+    }
+
+    doc.x = left;
+    doc.y = top + height;
   }
 
-  private section(doc: PDFKit.PDFDocument, title: string, count: number): void {
-    doc.moveDown(0.5);
+  /** A date, what happened on it, and — for advances and rate periods — what it was worth. */
+  private listRow(
+    doc: PDFKit.PDFDocument,
+    date: string,
+    description: string,
+    value?: string,
+    opts: { color?: string } = {},
+  ): void {
+    const size = 10;
+    const height = 19;
+    this.ensureSpace(doc, height);
+
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const top = doc.y;
+    const dateWidth = 96;
+    const descriptionX = left + 10 + dateWidth + 8;
+    const descriptionWidth =
+      right - descriptionX - (value === undefined ? 10 : AMOUNT_COLUMN + 14);
+
+    doc.font('Helvetica').fontSize(size);
+    const textY = top + (height - doc.currentLineHeight()) / 2;
+
+    // `fit` on the date too, not just the description: `lineBreak: false`
+    // is not a guarantee — pdfkit still broke an over-wide date column onto
+    // a second line, which then ran through the row under it.
+    doc.fillColor(INK).text(this.fit(doc, date, dateWidth), left + 10, textY, {
+      width: dateWidth,
+      lineBreak: false,
+    });
     doc
-      .fontSize(11)
-      .fillColor('#141A26')
-      .text(count === 0 ? `${title}: none` : `${title} (${count})`);
+      .font('Helvetica')
+      .fontSize(size)
+      .fillColor(opts.color ?? BODY);
+    doc.text(
+      this.fit(doc, description, descriptionWidth),
+      descriptionX,
+      textY,
+      {
+        width: descriptionWidth,
+        lineBreak: false,
+      },
+    );
+    if (value !== undefined) {
+      doc
+        .font('Helvetica')
+        .fontSize(size)
+        .fillColor(opts.color ?? INK)
+        .text(value, right - AMOUNT_COLUMN - 10, textY, {
+          width: AMOUNT_COLUMN,
+          align: 'right',
+          lineBreak: false,
+        });
+    }
+
+    doc
+      .save()
+      .moveTo(left, top + height)
+      .lineTo(right, top + height)
+      .lineWidth(0.7)
+      .strokeColor(HAIRLINE)
+      .stroke()
+      .restore();
+
+    doc.x = left;
+    doc.y = top + height;
+  }
+
+  /** `None` under a section heading — said once, quietly, rather than glued to the heading as `Paid holidays: none`. */
+  private emptyRow(doc: PDFKit.PDFDocument, text: string): void {
+    const height = 19;
+    this.ensureSpace(doc, height);
+    const left = doc.page.margins.left;
+    const top = doc.y;
+
+    doc.font('Helvetica').fontSize(10).fillColor(MUTED);
+    doc.text(text, left + 10, top + (height - doc.currentLineHeight()) / 2, {
+      lineBreak: false,
+    });
+
+    doc.x = left;
+    doc.y = top + height;
+  }
+
+  /** A qualification on the figures above it — smaller, muted, and never mistakable for a line of the calculation. */
+  private note(
+    doc: PDFKit.PDFDocument,
+    text: string,
+    opts: { align?: 'left' | 'right'; color?: string } = {},
+  ): void {
+    this.ensureSpace(doc, 20);
+    const left = doc.page.margins.left;
+    const right = doc.page.width - doc.page.margins.right;
+    const top = doc.y + 5;
+
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(opts.color ?? MUTED)
+      .text(text, left + 10, top, {
+        width: right - left - 20,
+        align: opts.align ?? 'right',
+        lineBreak: false,
+      });
+
+    doc.x = left;
+    doc.y = top + 12;
+  }
+
+  /**
+   * Breaks the page before a block rather than after it.
+   *
+   * pdfkit adds pages on its own when `text()` overflows, but a row here is
+   * a fill, a rule and two positioned strings — left to itself it would
+   * split a filled row across the fold, or orphan a section heading at the
+   * bottom of a page.
+   */
+  private ensureSpace(doc: PDFKit.PDFDocument, height: number): void {
+    const bottom = doc.page.height - doc.page.margins.bottom;
+    if (doc.y + height > bottom) doc.addPage();
+  }
+
+  /**
+   * Trims a string to a width, with an ASCII ellipsis.
+   *
+   * Every string here is positioned with `lineBreak: false`, which makes
+   * pdfkit draw straight past the column rather than wrap — so an
+   * admin-entered name or advance note long enough to collide with the
+   * figures column has to be cut before it is drawn. `...` rather than `…`
+   * for the same WinAnsi reason as {@link CURRENCY}.
+   *
+   * The caller must have set the font and size already: the measurement is
+   * only true for the font it will actually be drawn in.
+   */
+  private fit(doc: PDFKit.PDFDocument, text: string, width: number): string {
+    if (doc.widthOfString(text) <= width) return text;
+    let trimmed = text;
+    while (trimmed.length > 1 && doc.widthOfString(`${trimmed}...`) > width) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return `${trimmed.trimEnd()}...`;
   }
 
   private hmac(payload: string): string {
