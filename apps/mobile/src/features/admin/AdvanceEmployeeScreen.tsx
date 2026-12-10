@@ -634,19 +634,34 @@ export function AdvanceEmployeeScreen() {
         transparent
         visible={sheetOpen}
       >
-        <Pressable
-          onPress={() => setSheetOpen(false)}
-          style={{ flex: 1, backgroundColor: 'rgba(11, 11, 15, 0.55)' }}
-        />
+        {/* Scrim and sheet are one flex column INSIDE the
+            KeyboardAvoidingView, and the KeyboardAvoidingView must carry a
+            height of its own.
+
+            It previously had no style prop at all, and the scrim sat OUTSIDE
+            it holding `flex: 1` — so the scrim took the modal's full height
+            and the KeyboardAvoidingView was left 0pt tall. The sheet's
+            `maxHeight: '90%'` is a percentage, and percentages resolve
+            against the parent, so the cap evaluated to 90% of zero and
+            clamped the sheet flat: tapping "Record an advance" dimmed the
+            screen and left a sliver of white and the grab handle wedged
+            against the bottom edge. Its `position: absolute; bottom: 0`
+            anchor was just as meaningless against a zero-height parent.
+
+            With the scrim moved inside and flexing, the sheet wraps its own
+            content at the end of a full-height column — `maxHeight: '90%'`
+            means 90% of the screen again, nothing is positioned absolutely,
+            and the iOS keyboard lift still works. */}
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
         >
+          <Pressable
+            onPress={() => setSheetOpen(false)}
+            style={{ flex: 1, backgroundColor: 'rgba(11, 11, 15, 0.55)' }}
+          />
           <View
             style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
               // Wraps its content rather than taking a fixed height — the fix
               // `ShopPhotosSheet` needed, applied from the start here.
               maxHeight: '90%',
