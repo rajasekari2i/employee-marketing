@@ -1,8 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -15,7 +17,7 @@ import {
   AppError,
   listAdvanceEmployeesQuerySchema,
   recordSalaryAdvanceSchema,
-  voidSalaryAdvanceSchema,
+  updateSalaryAdvanceSchema,
 } from '@field-sales/shared';
 
 import { Audited } from '../../common/decorators/audited.decorator';
@@ -30,7 +32,7 @@ class ListAdvanceEmployeesQueryDto extends createZodDto(
 ) {}
 class AdvanceHistoryQueryDto extends createZodDto(advanceHistoryQuerySchema) {}
 class RecordSalaryAdvanceDto extends createZodDto(recordSalaryAdvanceSchema) {}
-class VoidSalaryAdvanceDto extends createZodDto(voidSalaryAdvanceSchema) {}
+class UpdateSalaryAdvanceDto extends createZodDto(updateSalaryAdvanceSchema) {}
 
 /**
  * 013-salary-advances / contracts/salary-advances.md.
@@ -108,28 +110,45 @@ export class SalaryAdvancesController {
   }
 
   /**
-   * `POST /salary-advances/:id/void` — reverse an advance.
+   * `PATCH /salary-advances/:id` — correct an advance entered wrongly.
    *
-   * Not a DELETE, and not only because the row survives: this is a recorded
-   * decision with an actor and a reason, which is a different thing from the
-   * row going away. Refused outright once a finalised run has recovered
-   * against it.
+   * No `Idempotency-Key`. The guard exists for commands a retry would
+   * DUPLICATE, and this one is naturally idempotent: the body is the whole
+   * corrected record, so replaying it writes the same values a second time.
+   * `POST /salary-advances` keeps the guard precisely because a replay there
+   * would cost somebody money twice.
    */
   @Roles('COMPANY_ADMIN')
-  @Post(':id/void')
-  @UseGuards(RequireIdempotencyKeyGuard)
-  @Audited('salary-advance.voided', 'SalaryAdvance')
-  async voidAdvance(
+  @Patch(':id')
+  @Audited('salary-advance.updated', 'SalaryAdvance')
+  async update(
     @Req() request: AuthenticatedRequest,
     @Param('id') id: string,
-    @Body() body: VoidSalaryAdvanceDto,
+    @Body() body: UpdateSalaryAdvanceDto,
   ) {
-    return this.advances.voidAdvance(
+    return this.advances.updateAdvance(
       this.requireCompanyId(request),
-      this.requireCallerId(request),
       id,
-      body.reason,
+      body,
     );
+  }
+
+  /**
+   * `DELETE /salary-advances/:id` — remove an advance entirely.
+   *
+   * A hard delete, replacing the struck-through reversal this ledger shipped
+   * with: an entry that should never have existed stops cluttering the
+   * admin's history. The `@Audited` entry naming the actor is the only trace
+   * that survives, which is the accepted cost of the decision.
+   *
+   * Refused once a finalised run has recovered against it — settlement rows
+   * point at this one and a payslip already deducted the money.
+   */
+  @Roles('COMPANY_ADMIN')
+  @Delete(':id')
+  @Audited('salary-advance.deleted', 'SalaryAdvance')
+  async remove(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
+    return this.advances.deleteAdvance(this.requireCompanyId(request), id);
   }
 
   /** Every route's own `@Roles` already guarantees a tenant companyId exists — defensive, same posture as `salary.controller.ts`. */

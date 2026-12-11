@@ -29,12 +29,12 @@ import { z } from 'zod';
 import { decimalAmountSchema, isoCalendarDateSchema } from './field-formats';
 
 /**
- * The reason attached to an advance, or to voiding one.
+ * The reason attached to an advance.
  *
- * Mandatory in exactly two places and optional everywhere else: when the
- * admin overrides the available balance, and when they reverse a record.
- * Both are moments where the figures alone do not explain what happened, and
- * a month-end reader with no memory of the conversation needs the sentence.
+ * Mandatory in exactly one place and optional everywhere else: when the admin
+ * overrides the available balance. That is the moment where the figures alone
+ * do not explain what happened, and a month-end reader with no memory of the
+ * conversation needs the sentence.
  *
  * Free text, so it is redacted out of every log line (Constitution rule 9).
  */
@@ -64,18 +64,35 @@ export const recordSalaryAdvanceSchema = z
   });
 
 /**
- * `POST /salary-advances/:id/void` — reverse an advance.
+ * `PATCH /salary-advances/:id` — correct an advance that was entered wrongly.
  *
- * The reason is required, with no optional path. A reversal with no
- * explanation is indistinguishable from a mistake at month end, and this is
- * the one mutation the ledger permits — it has to carry its own account of
- * itself.
+ * Same fields as recording one, minus `userId`: an advance against the wrong
+ * PERSON is not a correction, it is two separate facts — delete it and record
+ * it against the right employee, so neither person's ledger silently gains or
+ * loses money with no trace of where it went.
+ *
+ * Every field is required rather than patch-style optional. A partial PATCH
+ * reads cleanly until an admin clears a note and the absent key is
+ * indistinguishable from "leave it alone"; sending the whole corrected record
+ * makes clearing a note expressible. `note: null` clears it.
+ *
+ * `acknowledgeExceedsBalance` carries the same meaning as on recording — the
+ * server recomputes the balance for the edited month with THIS advance left
+ * out of it, so raising ₹100 to ₹150 is weighed against the ₹100 it replaces
+ * rather than on top of it.
  */
-export const voidSalaryAdvanceSchema = z
+export const updateSalaryAdvanceSchema = z
   .object({
-    reason: reasonTextSchema,
+    amount: decimalAmountSchema,
+    advanceDate: isoCalendarDateSchema.optional(),
+    note: reasonTextSchema.nullable().optional(),
+    acknowledgeExceedsBalance: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => !value.acknowledgeExceedsBalance || !!value.note, {
+    path: ['note'],
+    message: 'Give a reason for recording more than the available balance.',
+  });
 
 /** `GET /salary-advances/employees` — the roster, with each person's balance. */
 export const listAdvanceEmployeesQuerySchema = z
@@ -97,7 +114,9 @@ export const advanceHistoryQuerySchema = z
 export type RecordSalaryAdvanceInput = z.infer<
   typeof recordSalaryAdvanceSchema
 >;
-export type VoidSalaryAdvanceInput = z.infer<typeof voidSalaryAdvanceSchema>;
+export type UpdateSalaryAdvanceInput = z.infer<
+  typeof updateSalaryAdvanceSchema
+>;
 export type ListAdvanceEmployeesQuery = z.infer<
   typeof listAdvanceEmployeesQuerySchema
 >;

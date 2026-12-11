@@ -43,7 +43,7 @@ A Company Admin taps **Advances** on the home screen, finds an employee, and see
 3. **Given** an employee with **no** monthly salary on record, **When** the card is read, **Then** it says so and shows **no** available figure — never ₹0, which would read as "fully spent".
 4. **Given** an employee with advances across several months, **When** the history is read, **Then** each entry shows its date, amount, the salary month it is recovered from, and how much of it has been recovered.
 5. **Given** any employee, **When** the card is read, **Then** it also shows the all-time total advanced and how many advances that is — the habit the feature exists to surface.
-6. **Given** a voided advance, **When** the history is read, **Then** it is visibly struck through with its reason, and it contributes to no total.
+6. **Given** an advance voided before 2026-12-11, **When** the history is read, **Then** it is visibly struck through with its reason, and it contributes to no total.
 
 ---
 
@@ -88,18 +88,21 @@ When the admin finalises a month, that month's advances come out of what each em
 
 ---
 
-### User Story 4 - Reverse a mistake (Priority: P2)
+### User Story 4 - Correct a mistake (Priority: P2)
 
-An advance recorded in error is **voided**, with a reason, by the admin. The row stays on file struck through; nothing is deleted. An advance a finalised run has already recovered cannot be voided at all.
+An advance recorded in error is **edited** or **deleted** by the admin. Editing rewrites the amount, date and reason in place; deleting removes the row outright. An advance a finalised run has already recovered can be neither.
 
-**Why this priority**: Data entry produces mistakes, and the alternative to a reversal is an admin asking for a database edit. P2 because the ledger is usable without it.
+> **Superseded 2026-12-11.** This story originally specified **voiding** — a struck-through row kept on file with a reason — and FR-ADV-027 forbade deletion outright. The product owner asked for edit and delete instead, and chose a hard delete over a hidden row with both consequences stated: a mistaken delete is unrecoverable, and the month's figures can no longer be reconstructed from the ledger alone. The audit event (actor, timestamp, advance id) is the only surviving trace. Rows voided before this change stay readable and stay excluded from every total; nothing re-opens them.
+
+**Why this priority**: Data entry produces mistakes, and the alternative is an admin asking for a database edit. P2 because the ledger is usable without it.
 
 **Acceptance Scenarios**:
 
-1. **Given** an outstanding advance, **When** it is voided with a reason, **Then** it stops counting towards every total and shows as voided with that reason and who voided it.
-2. **Given** a void with no reason, **Then** it is refused.
-3. **Given** an advance a finalised run has recovered, **When** a void is attempted, **Then** it is refused — recovered money cannot be un-recovered by editing the row it came from.
-4. **Given** an already-voided advance, **When** voided again, **Then** it is refused plainly.
+1. **Given** an outstanding advance, **When** its amount is edited, **Then** every total reflects the new amount and the old one is gone from the screen.
+2. **Given** an edit that would exceed the available balance, **Then** it is refused unless the admin acknowledges it with a reason — and the balance it is weighed against EXCLUDES the advance being edited.
+3. **Given** an outstanding advance, **When** it is deleted, **Then** it disappears from the history and from every total.
+4. **Given** an advance a finalised run has recovered, **When** an edit or a delete is attempted, **Then** it is refused — recovered money cannot be un-recovered by changing the row it came from.
+5. **Given** an edit that moves an advance into or out of a finalised month, **Then** it is refused.
 
 ---
 
@@ -175,15 +178,16 @@ The admin exports the PDF and hands it over. It opens at the **top of the page**
 - **FR-ADV-024a**: Finalising a **new version** of a month MUST supersede the recoveries its earlier versions made, so the versions' recoveries **replace** rather than sum. An earlier version MUST still read with the figures it was finalised with.
 - **FR-ADV-024b**: A draft's projected recovery MUST equal what finalising that draft will actually recover, including for a month being re-versioned.
 
-### Reversal
+### Correction
 
-- **FR-ADV-025**: Voiding MUST require a reason and MUST record who did it and when.
-- **FR-ADV-026**: An advance with any settlement against it MUST NOT be voidable.
-- **FR-ADV-027**: Nothing MUST delete an advance or a settlement row.
+- **FR-ADV-025**: Editing an advance MUST re-derive its salary month from the edited date, and MUST re-check the available balance with that advance EXCLUDED from the month's drawn total.
+- **FR-ADV-026**: An advance with any settlement against it MUST NOT be editable or deletable.
+- **FR-ADV-026b**: An edit MUST be refused when it would move an advance into, or out of, a finalised month.
+- **FR-ADV-027**: Deleting an advance MUST remove the row. Nothing MUST delete a settlement row. *(Superseded 2026-12-11 — see User Story 4.)*
 
 ### Record-keeping
 
-- **FR-ADV-028**: Recording and voiding MUST each be audited with the actor.
+- **FR-ADV-028**: Recording, editing and deleting MUST each be audited with the actor and the advance id. For a delete this audit event is the ONLY surviving record.
 - **FR-ADV-029**: `note` and `voidReason` MUST be redacted from every log line (Constitution rule 9).
 
 #### The payslip's salary calculation
@@ -206,7 +210,7 @@ The admin exports the PDF and hands it over. It opens at the **top of the page**
 
 ## Key Entities
 
-- **Salary advance** *(created)*: one company, one employee, one salary month, a date, an amount, an optional reason, whether it overrode the balance, the monthly salary as it stood, and who recorded it. Voidable once, with a reason, while unrecovered.
+- **Salary advance** *(created)*: one company, one employee, one salary month, a date, an amount, an optional reason, whether it overrode the balance, the monthly salary as it stood, and who recorded it. Editable and deletable while unrecovered; frozen once a finalised run has taken money against it.
 - **Salary advance settlement** *(created)*: this much of this advance came out of this run. Written once by finalisation, never updated, never deleted.
 - **Salary run** *(referenced; never modified by this feature)*: supplies the per-employee gross that caps recovery, and the lock that closes a month to new advances.
 - **User** *(referenced)*: `monthly_salary` is the ceiling; it has no history, which is why each advance snapshots it.

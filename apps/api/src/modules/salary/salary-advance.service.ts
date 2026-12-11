@@ -113,8 +113,17 @@ export interface AdvanceHistoryEntry {
   voidedAt: Date | null;
   voidedByName: string | null;
   voidReason: string | null;
-  /** False once any settlement exists, or once already voided (FR-ADV-017). */
-  canVoid: boolean;
+  /**
+   * Both false once a finalised run has recovered anything against this
+   * advance. Money already taken out of someone's pay cannot be restated by
+   * editing or removing the row it came from — the correction is a fresh
+   * advance, recorded like any other.
+   *
+   * `canEdit` is additionally false for a VOIDED row: those predate the move
+   * to edit/delete and are kept readable, not re-openable.
+   */
+  canEdit: boolean;
+  canDelete: boolean;
 }
 
 /**
@@ -471,19 +480,28 @@ export class SalaryAdvanceService {
   }
 
   /**
-   * `POST /salary-advances/:id/void` — reverse an advance.
+   * `PATCH /salary-advances/:id` — correct an advance entered wrongly.
    *
-   * The one permitted mutation in this ledger, and it is permitted only while
-   * nothing has been recovered. Money a finalised run already took out of
-   * someone's pay cannot be un-taken by editing the row it came from — the
-   * correction for that is a fresh advance in the other direction, recorded
-   * like any other.
+   * Permitted only while nothing has been recovered against it. Money a
+   * finalised run already took out of someone's pay cannot be restated by
+   * editing the row it came from — the correction for that is a fresh
+   * advance in the other direction, recorded like any other.
+   *
+   * The edited date can move the advance into a different salary month, so
+   * the period is recomputed from it and the destination month is checked for
+   * finalisation exactly as recording does. Both months matter: a row cannot
+   * leave a finalised month either, or that month's figures would change
+   * after the fact.
    */
-  async voidAdvance(
+  async updateAdvance(
     companyId: string,
-    actorId: string,
     advanceId: string,
-    reason: string,
+    input: {
+      amount: string;
+      advanceDate?: string;
+      note?: string | null;
+      acknowledgeExceedsBalance?: boolean;
+    },
   ): Promise<AdvanceEmployeeView> {
     const tx = await this.scopeToCaller(companyId);
 
@@ -493,6 +511,10 @@ export class SalaryAdvanceService {
         id: true,
         userId: true,
         status: true,
+        advanceDate: true,
+        periodYear: true,
+        periodMonth: true,
+        monthlySalarySnapshot: true,
         _count: { select: { settlements: true } },
       },
     });
@@ -502,25 +524,160 @@ export class SalaryAdvanceService {
     if (advance.status === 'VOIDED') {
       throw new AppError(
         'SALARY_ADVANCE_ALREADY_VOIDED',
-        'This advance has already been voided.',
+        'This advance was voided, so it can no longer be edited. Delete it, or record a new advance.',
       );
     }
     if (advance._count.settlements > 0) {
       throw new AppError(
         'SALARY_ADVANCE_ALREADY_SETTLED',
-        'This advance has already been recovered from a finalised salary run, so it cannot be voided. Record a new advance to correct it.',
+        'This advance has already been recovered from a finalised salary run, so it cannot be edited. Record a new advance to correct it.',
+      );
+    }
+
+    const today = await this.todayFor(tx, companyId);
+    const advanceDate =
+      input.advanceDate ?? advance.advanceDate.toISOString().slice(0, 10);
+
+    if (advanceDate > today) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'An advance cannot be dated in the future.',
+        [
+          {
+            path: 'advanceDate',
+            message: 'An advance cannot be dated in the future.',
+          },
+        ],
+      );
+    }
+
+    const amount = new Prisma.Decimal(input.amount);
+    if (amount.lessThanOrEqualTo(ZERO)) {
+      throw new AppError('VALIDATION_FAILED', 'Enter an amount above zero.', [
+        { path: 'amount', message: 'Enter an amount above zero.' },
+      ]);
+    }
+
+    const { year, month } = this.clock.periodOf(advanceDate);
+
+    // The month it is LEAVING, when the edit moves it. A finalised month's
+    // net pay is as frozen as its gross, so a row cannot be taken out of one
+    // any more than it can be put into one.
+    if (
+      (advance.periodYear !== year || advance.periodMonth !== month) &&
+      (await this.isPeriodFinalised(
+        tx,
+        advance.periodYear,
+        advance.periodMonth,
+      ))
+    ) {
+      throw new AppError(
+        'SALARY_ADVANCE_PERIOD_FINALISED',
+        `${this.period(advance.periodYear, advance.periodMonth).label} has already been finalised, so this advance cannot be moved out of it.`,
+      );
+    }
+
+    // And the month it is MOVING INTO — the same check recording makes.
+    if (await this.isPeriodFinalised(tx, year, month)) {
+      throw new AppError(
+        'SALARY_ADVANCE_PERIOD_FINALISED',
+        `${this.period(year, month).label} has already been finalised. Record this against the current month instead.`,
+      );
+    }
+
+    const user = await tx.user.findFirst({
+      where: { id: advance.userId },
+      select: { id: true, monthlySalary: true },
+    });
+    if (!user) {
+      throw new AppError('NOT_FOUND', 'Employee not found.');
+    }
+
+    // THIS advance left out: the new amount is weighed against the month
+    // without the amount it replaces, so raising ₹100 to ₹150 is measured as
+    // ₹150 drawn, not ₹250.
+    const balance = await this.balanceFor(tx, user.id, year, month, advance.id);
+    const available =
+      user.monthlySalary === null
+        ? null
+        : user.monthlySalary.minus(balance.advancedThisPeriod);
+
+    const exceeds = available !== null && amount.greaterThan(available);
+    if (exceeds && input.acknowledgeExceedsBalance !== true) {
+      const over = amount.minus(available);
+      throw new AppError(
+        'SALARY_ADVANCE_EXCEEDS_BALANCE',
+        `Only ₹${available.toFixed(2)} is available this month — this is ₹${over.toFixed(2)} more. Give a reason to record it anyway.`,
+        [
+          {
+            path: 'amount',
+            message: `Exceeds the available balance of ₹${available.toFixed(2)} by ₹${over.toFixed(2)}.`,
+          },
+        ],
       );
     }
 
     await tx.salaryAdvance.update({
       where: { id: advance.id },
       data: {
-        status: 'VOIDED',
-        voidedAt: new Date(),
-        voidedByUserId: actorId,
-        voidReason: reason,
+        advanceDate: this.clock.toDateColumn(advanceDate),
+        periodYear: year,
+        periodMonth: month,
+        amount,
+        note: input.note ?? null,
+        exceededBalance: exceeds,
+        // The snapshot stays as it was recorded ONLY while the advance stays
+        // in its own month. Moved to another month it is answering a
+        // different question — "what was the salary this was drawn against" —
+        // so it is retaken.
+        monthlySalarySnapshot:
+          advance.periodYear === year && advance.periodMonth === month
+            ? advance.monthlySalarySnapshot
+            : user.monthlySalary,
       },
     });
+
+    return this.getEmployee(companyId, advance.userId, { limit: 20 });
+  }
+
+  /**
+   * `DELETE /salary-advances/:id` — remove an advance entirely.
+   *
+   * A hard delete: the row goes, and the audit entry naming the actor is the
+   * only trace left. Chosen deliberately over the struck-through reversal
+   * this ledger shipped with, so an entry that should never have existed
+   * stops cluttering the admin's history list.
+   *
+   * Refused once anything has been recovered against it. That is not a
+   * policy preference — `SalaryAdvanceSettlement` rows point at this one, a
+   * finalised payslip already deducted the money, and removing the row would
+   * leave that run unable to account for a deduction it made.
+   */
+  async deleteAdvance(
+    companyId: string,
+    advanceId: string,
+  ): Promise<AdvanceEmployeeView> {
+    const tx = await this.scopeToCaller(companyId);
+
+    const advance = await tx.salaryAdvance.findFirst({
+      where: { id: advanceId },
+      select: {
+        id: true,
+        userId: true,
+        _count: { select: { settlements: true } },
+      },
+    });
+    if (!advance) {
+      throw new AppError('NOT_FOUND', 'Advance not found.');
+    }
+    if (advance._count.settlements > 0) {
+      throw new AppError(
+        'SALARY_ADVANCE_ALREADY_SETTLED',
+        'This advance has already been recovered from a finalised salary run, so it cannot be deleted. Record a new advance to correct it.',
+      );
+    }
+
+    await tx.salaryAdvance.delete({ where: { id: advance.id } });
 
     return this.getEmployee(companyId, advance.userId, { limit: 20 });
   }
@@ -894,13 +1051,21 @@ export class SalaryAdvanceService {
     userId: string,
     year: number,
     month: number,
+    /** See `balancesFor` — set only when editing, to leave that row out. */
+    excludeAdvanceId?: string,
   ): Promise<{
     advancedThisPeriod: Prisma.Decimal;
     outstanding: Prisma.Decimal;
     lifetimeTotal: Prisma.Decimal;
     lifetimeCount: number;
   }> {
-    const balances = await this.balancesFor(tx, [userId], year, month);
+    const balances = await this.balancesFor(
+      tx,
+      [userId],
+      year,
+      month,
+      excludeAdvanceId,
+    );
     return (
       balances.get(userId) ?? {
         advancedThisPeriod: ZERO,
@@ -923,6 +1088,13 @@ export class SalaryAdvanceService {
     userIds: string[],
     year: number,
     month: number,
+    /**
+     * Left out of every figure when set. Editing an advance has to weigh the
+     * new amount against the month WITHOUT the amount it replaces — otherwise
+     * raising ₹100 to ₹150 is measured as ₹250 drawn and trips the
+     * over-balance warning on money the employee never received.
+     */
+    excludeAdvanceId?: string,
   ): Promise<
     Map<
       string,
@@ -948,7 +1120,11 @@ export class SalaryAdvanceService {
     }
 
     const rows = await tx.salaryAdvance.findMany({
-      where: { userId: { in: userIds }, status: 'OUTSTANDING' },
+      where: {
+        userId: { in: userIds },
+        status: 'OUTSTANDING',
+        ...(excludeAdvanceId ? { id: { not: excludeAdvanceId } } : {}),
+      },
       select: {
         userId: true,
         amount: true,
@@ -1048,7 +1224,7 @@ export class SalaryAdvanceService {
         voidReason: true,
         // Both flags are needed here: `settledAmount` counts ACTIVE rows
         // (what has actually been recovered and not since restated), while
-        // `canVoid` counts EVERY row — see below.
+        // `canEdit`/`canDelete` count EVERY row — see below.
         settlements: { select: { amount: true, isActive: true } },
       },
     });
@@ -1094,7 +1270,8 @@ export class SalaryAdvanceService {
         // is not reversible by editing it — the correction is a new advance.
         // That a later version restated the recovery does not un-pay the
         // first one.
-        canVoid: !voided && row.settlements.length === 0,
+        canEdit: !voided && row.settlements.length === 0,
+        canDelete: row.settlements.length === 0,
       };
     });
 
