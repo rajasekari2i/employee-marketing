@@ -26,7 +26,7 @@
 
 ## 4. Executive assignment picker
 
-**Decision**: `BeatPlanFormScreen`'s "Assigned executive" selector calls the existing `GET /users?role=MARKETING_EXECUTIVE&status=ACTIVE` directly — no new endpoint.
+**Decision**: `BeatPlanFormScreen`'s "Assigned executive" selector calls the existing `GET /users?...&status=ACTIVE` directly — no new endpoint. *Since 2026-12-11 it calls it twice, once for `role=MARKETING_EXECUTIVE` and once for `role=COMPANY_ADMIN`: that endpoint filters by a single role, and omitting the filter would pull Managers into a picker that must not offer them.*
 
 **Rationale**: `listUsersQuerySchema` already supports both filters (`role`, `status`); `UsersService.list()` already tenant-scopes and returns exactly this. Building a second "list assignable executives" endpoint would duplicate `GET /users` for a strict subset of what it already does.
 

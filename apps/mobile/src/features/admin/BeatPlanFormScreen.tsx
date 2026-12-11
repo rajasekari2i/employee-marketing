@@ -24,7 +24,15 @@ import {
 } from '../../components/icons/OutlineIcon';
 import type { AdminStackParamList } from '../../navigation/RootNavigator';
 import type { ShopSummaryForEdit } from './ShopsListScreen';
-import { BG, BLUE, BORDER, INK, LABEL, MUTED } from './adminDesign';
+import {
+  BG,
+  BLUE,
+  BORDER,
+  INK,
+  LABEL,
+  MUTED,
+  ROLE_LABELS,
+} from './adminDesign';
 
 /**
  * PRD §4 screen 4.7 ("New beat plan"). Layout/colors/icons below are taken
@@ -37,9 +45,11 @@ import { BG, BLUE, BORDER, INK, LABEL, MUTED } from './adminDesign';
  * "+ Add existing shops" and "Create a new shop in this beat" reuse
  * `ShopsListScreen`'s selection mode and `ShopFormScreen`'s `onCreated`
  * callback respectively (research.md §2/§3) rather than duplicating either
- * screen. "Assigned executive" calls `GET /users?role=MARKETING_EXECUTIVE
- * &status=ACTIVE` directly (research.md §4). Reordering uses plain up/down
- * controls, not a drag gesture library (research.md §6).
+ * screen. "Assigned executive" calls `GET /users` directly (research.md §4)
+ * — twice, once per assignable role, because that endpoint filters by a
+ * single role and the picker offers both `MARKETING_EXECUTIVE` and
+ * `COMPANY_ADMIN`. Reordering uses plain up/down controls, not a drag
+ * gesture library (research.md §6).
  */
 
 type BeatPlanFormNavigationProp = NativeStackNavigationProp<
@@ -51,6 +61,14 @@ type BeatPlanFormRouteProp = RouteProp<AdminStackParamList, 'BeatPlanForm'>;
 interface ExecutiveOption {
   id: string;
   name: string;
+  /**
+   * Only set for a Company Admin. The list used to hold one role, so a name
+   * was enough to identify a row; now that it mixes two, an unlabelled
+   * "Mathivanan N" gives the admin no way to tell the owner from an
+   * executive who happens to share a name. Executives carry no label —
+   * labelling the majority of a list says nothing.
+   */
+  roleLabel?: string;
 }
 
 interface PlanShop {
@@ -166,12 +184,35 @@ export function BeatPlanFormScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    void apiRequest<{ items: ExecutiveOption[] }>(
-      '/users?role=MARKETING_EXECUTIVE&status=ACTIVE&limit=100',
-    )
-      .then((result) => {
+    // Two calls, not one: `GET /users` filters by a SINGLE role, and asking
+    // for none at all would pull managers into a picker that must not offer
+    // them. A manager reviews a day rather than running one, and
+    // `assignments.controller.ts` records why those two roles must not share
+    // the beat routes.
+    //
+    // Company Admins belong here because the pilot's owner runs a route
+    // himself; `beat-plans.service.ts` accepts exactly these two roles, so
+    // the picker and the server agree on who may be assigned.
+    void Promise.all([
+      apiRequest<{ items: ExecutiveOption[] }>(
+        '/users?role=MARKETING_EXECUTIVE&status=ACTIVE&limit=100',
+      ),
+      apiRequest<{ items: ExecutiveOption[] }>(
+        '/users?role=COMPANY_ADMIN&status=ACTIVE&limit=100',
+      ),
+    ])
+      .then(([executives, admins]) => {
         if (!cancelled) {
-          setExecutiveOptions(result.items);
+          // Executives first, then admins, each already name-ordered by the
+          // server — an admin running a route is the exception, so it reads
+          // below the people whose job this is.
+          setExecutiveOptions([
+            ...executives.items,
+            ...admins.items.map((admin) => ({
+              ...admin,
+              roleLabel: ROLE_LABELS.COMPANY_ADMIN,
+            })),
+          ]);
         }
       })
       .catch(() => {
@@ -686,6 +727,11 @@ export function BeatPlanFormScreen() {
                   testID={`beat-plan-form-executive-option-${item.id || 'none'}`}
                 >
                   <Text style={{ fontSize: 15, color: INK }}>{item.name}</Text>
+                  {item.roleLabel ? (
+                    <Text style={{ fontSize: 12, color: MUTED, paddingTop: 2 }}>
+                      {item.roleLabel}
+                    </Text>
+                  ) : null}
                 </Pressable>
               )}
             />

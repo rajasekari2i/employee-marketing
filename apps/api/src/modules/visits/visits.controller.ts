@@ -137,7 +137,7 @@ export class VisitsController {
    * A read, so no `Idempotency-Key` and no audit. The caller's own executive
    * id comes from the verified JWT; there is no parameter for it.
    */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Get('visits/mine')
   async myVisits(
     @Req() request: AuthenticatedRequest,
@@ -192,7 +192,7 @@ export class VisitsController {
     return this.managerVisitsService.detail(this.requireCompanyId(request), id);
   }
 
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Get('shops/nearby')
   async nearbyShops(
     @Req() request: AuthenticatedRequest,
@@ -206,7 +206,7 @@ export class VisitsController {
   }
 
   /** Wrapped in `{ stop }` to match contracts/visits.md. */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Get('stops/:id')
   async stopDetail(
     @Req() request: AuthenticatedRequest,
@@ -226,7 +226,7 @@ export class VisitsController {
    * is never told what was measured, and this is the first place that
    * guarantee has to hold.
    */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Post('visits')
   @UseGuards(RequireIdempotencyKeyGuard)
   @Audited('visit.create', 'Visit')
@@ -241,7 +241,7 @@ export class VisitsController {
     );
   }
 
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Post('shops/:id/pin')
   @UseGuards(RequireIdempotencyKeyGuard)
   @Audited('shop-pin.capture', 'Shop')

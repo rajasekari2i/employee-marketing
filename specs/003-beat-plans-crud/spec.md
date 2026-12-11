@@ -118,7 +118,9 @@ A Company Admin taps a beat plan row in the directory and reaches the same form 
 
 ## Assumptions
 
-- The "assigned executive" selector offers only this company's active Marketing Executive users — the one role that actually runs a beat (BRD's role definitions) — not every user in the company.
+- The "assigned executive" selector offers this company's active **Marketing Executive and Company Admin** users — the roles that actually run a beat — not every user in the company. Managers are excluded: a manager reviews a day rather than running one.
+
+  > **Widened 2026-12-11.** This originally read "only ... Marketing Executive users". In a distributor the size of the pilot the owner runs a route himself, and the admin account was the only one that could not be given a beat. The whole beat surface moved with it — `/assignments` and `/visits` now carry `@Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')`, and the admin app registers the executive's beat screens — so an assigned admin can actually run the day rather than holding an inert plan. Every one of those routes is scoped to the caller's own day, so nobody gained the ability to act on someone else's beat.
 - "Delete" in this CRUD feature means deactivation (status set to Inactive); there is no permanent-delete action anywhere in this feature, consistent with the same rule already applied to shops and users in this product.
 - A shop already assigned to one or more other beat plans can still be added to this one — the product explicitly allows a shop to belong to several plans; preventing a *same-day* double-assignment to one executive is a concern for the (not-yet-built) daily-route feature, not for saving a beat plan here.
 - "Changes apply from the next daily route, never rewriting a past or in-progress one" is a forward-looking statement this form displays to the admin; the actual daily-route snapshot mechanism that statement refers to is a separate, not-yet-built feature — this feature only needs to save the plan itself correctly, not generate or protect snapshots that don't exist yet.

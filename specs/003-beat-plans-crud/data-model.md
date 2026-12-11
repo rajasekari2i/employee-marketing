@@ -14,7 +14,7 @@ Company-scoped master record for one executive's fixed route.
 | `companyId` | `String @map("company_id")` | Tenant column — Layer 1 (Prisma extension) + Layer 2 (RLS), per CLAUDE.md rule 2. |
 | `code` | `String` | Required. **Unique with `companyId`** (`@@unique([companyId, code])`) — FR-010. Single word, no `@map` needed. |
 | `name` | `String` | Required. Single word, no `@map` needed. |
-| `executiveId` | `String? @map("executive_id")` | Optional (FR-011) — a plan may have no assigned executive. When set, must resolve to an `ACTIVE` `MARKETING_EXECUTIVE` user in the same company (service-level validation, not a DB constraint — Prisma can't express a role-conditional FK). |
+| `executiveId` | `String? @map("executive_id")` | Optional (FR-011) — a plan may have no assigned executive. When set, must resolve to an `ACTIVE` `MARKETING_EXECUTIVE` **or `COMPANY_ADMIN`** user in the same company (service-level validation, not a DB constraint — Prisma can't express a role-conditional FK). *Widened 2026-12-11 — see spec.md.* |
 | `executive` | `User? @relation(fields: [executiveId], references: [id])` | |
 | `workingDays` | `Int[] @map("working_days")` | 1 = Mon … 7 = Sun (Architecture's own convention). May be empty (spec Assumption: "no minimum"). |
 | `isActive` | `Boolean @default(true) @map("is_active")` | Deactivate-not-delete — FR-013. |
@@ -65,7 +65,7 @@ model User {
 
 - `code`: required, unique per company (case-sensitive, same posture as `Shop.shopCode`); a duplicate on create or edit is rejected with `AppError('DUPLICATE_BEAT_PLAN_CODE', ...)`, never a silent overwrite (FR-010).
 - `name`: required, non-empty.
-- `executiveId`: optional; when present, the service verifies it resolves to a `User` in the caller's own `companyId` whose `role.key === 'MARKETING_EXECUTIVE'` and `status === 'ACTIVE'` — an id that doesn't resolve (wrong company, wrong role, inactive, or unknown) is rejected with `VALIDATION_FAILED`, not silently cleared or silently accepted.
+- `executiveId`: optional; when present, the service verifies it resolves to a `User` in the caller's own `companyId` whose `role.key` is `MARKETING_EXECUTIVE` or `COMPANY_ADMIN` and whose `status === 'ACTIVE'` — an id that doesn't resolve (wrong company, wrong role, inactive, or unknown) is rejected with `VALIDATION_FAILED`, not silently cleared or silently accepted. `MANAGER` is deliberately not assignable.
 - `workingDays`: an array of distinct integers, each `1`–`7`; may be empty.
 - `shopIds`: an array of shop ids, each resolving to a `Shop` in the caller's own `companyId` (an id from another company, or an unknown id, is rejected with `VALIDATION_FAILED`); duplicate ids within the same array collapse to the shop's first position rather than erroring, so a double-tap in the picker UI can't produce two rows for the same shop (the `@@unique([beatPlanId, shopId])` index is the DB-level backstop for this). May be empty (FR-011).
 - `isActive`: optional boolean, default `true` on create.
