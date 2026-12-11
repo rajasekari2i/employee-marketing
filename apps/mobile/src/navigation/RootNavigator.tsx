@@ -102,6 +102,48 @@ export interface UserSummaryForEdit {
 
 export type AdminStackParamList = {
   Home: undefined;
+
+  /**
+   * ─── The beat, run by the Company Admin themselves ────────────────────
+   *
+   * Every route in this block is the EXECUTIVE's screen, registered a second
+   * time under this stack. In a distributor the size of the pilot the owner
+   * runs a route himself, so the admin account needed the field flow rather
+   * than a read-only view of it.
+   *
+   * Names and param shapes are identical to `ExecutiveStackParamList` on
+   * purpose: those screens are typed against that list and navigate by name,
+   * so they work unchanged under either navigator. Adding a route to the
+   * executive flow therefore means adding it HERE TOO — a name present in
+   * one stack and absent from the other is a runtime crash reachable only by
+   * an admin, which is the hardest kind of gap to notice.
+   *
+   * `Profile` and `ChangePassword` are not repeated: this stack already has
+   * both, pointing at the same components the executive stack uses.
+   */
+  TodaysBeat: undefined;
+  ShopVisit: { stopId: string };
+  RecordOrder: { stopId: string; shopName: string; sampleShown: boolean };
+  RecordNoOrder: { stopId: string; shopName: string; sampleShown: boolean };
+  CaptureShopPin: {
+    stopId: string;
+    shopId: string;
+    shopName: string;
+    shopCode: string;
+    addressLine: string | null;
+    maxAccuracyMeters: number;
+  };
+  AddExtraShop: {
+    assignmentId: string;
+    beatPlanName: string | null;
+    totalStopsToday: number;
+  };
+  CreateShopFromField: {
+    assignmentId: string;
+    beatPlanName: string | null;
+  };
+  MyVisits: undefined;
+  MyTotals: undefined;
   Profile: undefined;
   /** User Story 4, DoD item 9 (PRD §4 screen 1.10). */
   ChangePassword: undefined;
@@ -347,6 +389,52 @@ function AdminNavigator() {
       <AdminStack.Screen
         name="Home"
         component={HomeScreen}
+        options={{ headerShown: false }}
+      />
+      {/* The executive beat flow, run by the admin — see AdminStackParamList. */}
+      <AdminStack.Screen
+        name="TodaysBeat"
+        component={TodaysBeatScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="ShopVisit"
+        component={ShopVisitScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="RecordOrder"
+        component={RecordOrderScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="RecordNoOrder"
+        component={RecordNoOrderScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="CaptureShopPin"
+        component={CaptureShopPinScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="AddExtraShop"
+        component={AddExtraShopScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="CreateShopFromField"
+        component={CreateShopFromFieldScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="MyVisits"
+        component={MyVisitsScreen}
+        options={{ headerShown: false }}
+      />
+      <AdminStack.Screen
+        name="MyTotals"
+        component={MyTotalsScreen}
         options={{ headerShown: false }}
       />
       <AdminStack.Screen

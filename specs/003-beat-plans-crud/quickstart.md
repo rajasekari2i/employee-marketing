@@ -19,7 +19,7 @@ Manual validation guide — no automated tests exist for this app yet (CLAUDE.md
 
 1. From the directory, tap **New beat plan** → the form opens empty, titled for creation (board 4.7).
 2. Fill in name and code.
-3. Tap the executive selector; confirm only active Marketing Executives are listed; pick one.
+3. Tap the executive selector; confirm active Marketing Executives are listed, followed by active Company Admins (each labelled "Company Administrator"), and that no Manager appears; pick one.
 4. Toggle a few working days off (e.g. turn off Sunday).
 5. Tap **+ Add existing shops** → the shop picker (the shops directory in selection mode) opens; search/filter works there too; pick 2–3 shops; confirm they're returned to the form in the order picked.
 6. Tap **Create a new shop in this beat** → the full shop-creation form opens (the same one from `002-shops-crud`); create a shop; confirm it's appended to this plan's list on return, without a second, separate save step.

@@ -75,7 +75,7 @@ export class ReportsController {
    * The query carries a period NAME and nothing else — no `executiveId` and
    * no `from`/`to`. See `reports.schema.ts` for why both absences matter.
    */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Get('executive-totals')
   async executiveTotals(
     @Req() request: AuthenticatedRequest,

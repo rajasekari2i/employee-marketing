@@ -139,6 +139,11 @@ const ICON_ATTENDANCE: IconShape[] = [
   { rect: [3, 5, 18, 16, 2] },
   { d: 'M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4' },
 ];
+/** A route pin — the beat the admin runs themselves, not the plans they author. */
+const ICON_MY_BEAT: IconShape[] = [
+  { d: 'M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z' },
+  { d: 'M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z' },
+];
 const ICON_ARROW: IconShape[] = [{ d: 'M9 6l6 6-6 6' }];
 
 interface TileProps {
@@ -570,6 +575,18 @@ export function HomeScreen() {
             }
             subtitle="Mark today's attendance"
             title="Attendance"
+          />
+          {/*
+            The admin running a route themselves, which the pilot's owner
+            does. This is the EXECUTIVE's screen, registered a second time on
+            this stack rather than copied — see `AdminStackParamList`'s beat
+            block. No board covers it; it reuses this board's tile exactly.
+          */}
+          <Tile
+            icon={ICON_MY_BEAT}
+            onPress={() => navigation.navigate('TodaysBeat')}
+            subtitle="Run your own beat"
+            title="My beat"
           />
         </View>
 

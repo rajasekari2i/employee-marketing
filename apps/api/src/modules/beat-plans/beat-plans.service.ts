@@ -272,7 +272,22 @@ export class BeatPlansService {
     }
   }
 
-  /** data-model.md: `executiveId` must resolve to an `ACTIVE` `MARKETING_EXECUTIVE` user in the caller's own company. */
+  /**
+   * data-model.md: `executiveId` must resolve to an `ACTIVE` user in the
+   * caller's own company who is allowed to run a beat.
+   *
+   * That is `MARKETING_EXECUTIVE` **or** `COMPANY_ADMIN`. In a distributor
+   * the size of the pilot the owner runs a route himself, and the admin
+   * account was the only one that could not be given one. The rest of the
+   * beat surface was opened to match — `/assignments` and `/visits` carry
+   * `@Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')`, and every one of those
+   * routes is scoped to the CALLER's own day, so this grants nobody the
+   * ability to act on someone else's beat.
+   *
+   * MANAGER stays out, deliberately: a manager reviews a day rather than
+   * running one, and assignments.controller.ts records why mixing the two
+   * roles on those routes is unsafe.
+   */
   private async assertExecutiveValid(
     tx: BeatPlansTx,
     companyId: string,
@@ -283,14 +298,14 @@ export class BeatPlansService {
         id: executiveId,
         companyId,
         status: 'ACTIVE',
-        role: { key: 'MARKETING_EXECUTIVE' },
+        role: { key: { in: ['MARKETING_EXECUTIVE', 'COMPANY_ADMIN'] } },
       },
       select: { id: true },
     });
     if (!executive) {
       throw new AppError(
         'VALIDATION_FAILED',
-        `"${executiveId}" is not an active Marketing Executive in this company.`,
+        `"${executiveId}" is not an active Marketing Executive or Company Admin in this company.`,
       );
     }
   }

@@ -69,7 +69,7 @@ export class AssignmentsController {
    * It also takes no date parameter — accepting one from the client is exactly
    * the bug FR-005 exists to prevent.
    */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Get('today')
   today(@Req() request: AuthenticatedRequest) {
     return this.assignmentsService.getToday(
@@ -79,7 +79,7 @@ export class AssignmentsController {
   }
 
   /** Returns `200`, not `201` — a repeated start is an expected outcome, not a creation. */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Post(':id/start')
   @UseGuards(RequireIdempotencyKeyGuard)
   @Audited('beat-day.start', 'DailyAssignment')
@@ -96,7 +96,7 @@ export class AssignmentsController {
     );
   }
 
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Post(':id/end')
   @UseGuards(RequireIdempotencyKeyGuard)
   @Audited('beat-day.end', 'DailyAssignment')
@@ -128,7 +128,7 @@ export class AssignmentsController {
    * shop that is already on the day gets `409 SHOP_ALREADY_IN_BEAT`. Two
    * mechanisms, one situation each.
    */
-  @Roles('MARKETING_EXECUTIVE')
+  @Roles('MARKETING_EXECUTIVE', 'COMPANY_ADMIN')
   @Post(':id/stops')
   @UseGuards(RequireIdempotencyKeyGuard)
   @Audited('extra-shop.create', 'AssignmentStop')

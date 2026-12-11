@@ -16,6 +16,8 @@ import {
   generateIdempotencyKey,
   resolveFileUrl,
 } from '../../api/client';
+import type { RoleKey } from '@field-sales/shared';
+
 import { ROLE_LABELS } from '../admin/adminDesign';
 import { AccountMenu } from '../../components/AccountMenu';
 import { ExecutiveBottomNav } from '../../components/ExecutiveBottomNav';
@@ -166,6 +168,13 @@ interface MeResponse {
   name: string;
   /** `?thumb=1` variant — what the 44px `AccountMenu` avatar renders. */
   photoThumbUrl: string | null;
+  /**
+   * Read rather than assumed: this screen is registered on the ADMIN stack
+   * too, for a Company Admin who runs a route themselves. The label used to
+   * be hard-coded to `MARKETING_EXECUTIVE`, which told that admin they were
+   * a Marketing Executive.
+   */
+  role: RoleKey;
 }
 
 export function TodaysBeatScreen() {
@@ -193,6 +202,7 @@ export function TodaysBeatScreen() {
   const [confirmingEnd, setConfirmingEnd] = useState(false);
   const [name, setName] = useState<string | undefined>(undefined);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [role, setRole] = useState<RoleKey | null>(null);
 
   // Ticks once a minute so the elapsed time stays current. The value itself
   // is always derived from `startedAt`, never counted up — so backgrounding
@@ -210,6 +220,7 @@ export function TodaysBeatScreen() {
       .then((me) => {
         setName(me.name);
         setPhotoUrl(me.photoThumbUrl ? resolveFileUrl(me.photoThumbUrl) : null);
+        setRole(me.role);
       })
       .catch(() => {
         // Best-effort: the greeting degrades to the time of day without a
@@ -415,7 +426,9 @@ export function TodaysBeatScreen() {
                 onLogoutPress={() => void handleLogout()}
                 onProfilePress={() => navigation.navigate('Profile')}
                 photoUrl={photoUrl}
-                roleLabel={ROLE_LABELS.MARKETING_EXECUTIVE}
+                roleLabel={
+                  role ? ROLE_LABELS[role] : ROLE_LABELS.MARKETING_EXECUTIVE
+                }
                 testIDPrefix="executive"
               />
             </View>

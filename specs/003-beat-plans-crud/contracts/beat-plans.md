@@ -41,7 +41,7 @@ Requires `Idempotency-Key`.
   code: string;
   name: string;
   isActive?: boolean;        // default true
-  executiveId?: string;      // must resolve to an ACTIVE MARKETING_EXECUTIVE in this company
+  executiveId?: string;      // must resolve to an ACTIVE MARKETING_EXECUTIVE or COMPANY_ADMIN in this company
   workingDays?: number[];    // distinct ints 1-7; default []
   shopIds?: string[];        // ordered; each must resolve to a Shop in this company; default []
 }
@@ -52,7 +52,7 @@ Server-side (never accepted from the client, per data-model.md's Validation rule
 **Response `201`**: the created beat plan, same shape as one `GET /beat-plans` item.
 
 **Errors**:
-- `VALIDATION_FAILED` (400) — e.g. missing `name`/`code`, an `executiveId` that doesn't resolve to an active Marketing Executive in this company, a `shopIds` entry that doesn't resolve to a shop in this company, a `workingDays` value outside `1`-`7`.
+- `VALIDATION_FAILED` (400) — e.g. missing `name`/`code`, an `executiveId` that doesn't resolve to an active Marketing Executive or Company Admin in this company, a `shopIds` entry that doesn't resolve to a shop in this company, a `workingDays` value outside `1`-`7`.
 - `DUPLICATE_BEAT_PLAN_CODE` (409) — `code` already used by another plan in this company (FR-010).
 - `IDEMPOTENCY_KEY_REUSED` (409).
 
