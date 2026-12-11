@@ -77,13 +77,29 @@ function describeUnpaidDay(day: {
  *
  * On screen a grey that is slightly off can be explained away by a hover
  * state or a theme; on paper there is nothing to explain it, so the payslip
- * uses a fixed six-value ramp and nothing else.
+ * uses a fixed ramp and nothing else.
  */
 const INK = '#141A26';
 const BODY = '#3A4353';
 const MUTED = '#5A6474';
-const ON_DARK = '#FFFFFF';
-const ON_DARK_MUTED = '#A6B0C2';
+/**
+ * The masthead band, and the app's brand blue — `adminDesign.ts`'s `BLUE`,
+ * which is itself copied verbatim from the design boards' CSS.
+ *
+ * It used to be `INK`. That read as deliberate but was really just the body
+ * text colour reused as a fill, so the one element a reader sees before
+ * anything else carried no brand at all.
+ */
+const BRAND = '#1D4ED8';
+const ON_BRAND = '#FFFFFF';
+/**
+ * Secondary text on the band. `#E3EBFC` is the design file's own light tint
+ * for this blue, and the reason it is that one rather than the `#9DB5F0`
+ * sitting beside it: at 8.5pt on paper `#9DB5F0` lands near 3.3:1 against
+ * the brand, while this clears 5.5:1. Screen text can get away with the
+ * dimmer tint; print has no backlight to rescue it.
+ */
+const ON_BRAND_MUTED = '#E3EBFC';
 const RULE = '#D9DEE7';
 const HAIRLINE = '#ECEFF4';
 const PANEL = '#F5F7FA';
@@ -602,10 +618,10 @@ export class PayslipService {
     doc
       .save()
       .rect(left, top, right - left, height)
-      .fill(INK)
+      .fill(BRAND)
       .restore();
 
-    doc.font('Helvetica-Bold').fontSize(17).fillColor(ON_DARK);
+    doc.font('Helvetica-Bold').fontSize(17).fillColor(ON_BRAND);
     doc.text(
       this.fit(doc, companyName, right - left - 230),
       left + 18,
@@ -617,7 +633,7 @@ export class PayslipService {
     doc
       .font('Helvetica')
       .fontSize(8.5)
-      .fillColor(ON_DARK_MUTED)
+      .fillColor(ON_BRAND_MUTED)
       .text('PAYSLIP', left + 18, top + 45, {
         characterSpacing: 1.6,
         lineBreak: false,
@@ -626,7 +642,7 @@ export class PayslipService {
     doc
       .font('Helvetica-Bold')
       .fontSize(13)
-      .fillColor(ON_DARK)
+      .fillColor(ON_BRAND)
       .text(detail.period.label, right - 218, top + 20, {
         width: 200,
         align: 'right',
@@ -635,7 +651,7 @@ export class PayslipService {
     doc
       .font('Helvetica')
       .fontSize(9)
-      .fillColor(ON_DARK_MUTED)
+      .fillColor(ON_BRAND_MUTED)
       .text(
         `${isDraft ? 'Draft' : 'Finalised'} · v${detail.run.version}`,
         right - 218,
