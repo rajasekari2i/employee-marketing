@@ -150,7 +150,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Bump on every build handed to anyone — Android refuses to install an
         // update whose versionCode is not greater than the installed one.
-        versionCode 3
+        versionCode 4
         versionName "1.0"
     }
 
