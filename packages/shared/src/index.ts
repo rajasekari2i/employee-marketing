@@ -194,13 +194,13 @@ export type {
 // 013-salary-advances
 export {
   recordSalaryAdvanceSchema,
-  voidSalaryAdvanceSchema,
+  updateSalaryAdvanceSchema,
   listAdvanceEmployeesQuerySchema,
   advanceHistoryQuerySchema,
 } from './salary-advances.schema';
 export type {
   RecordSalaryAdvanceInput,
-  VoidSalaryAdvanceInput,
+  UpdateSalaryAdvanceInput,
   ListAdvanceEmployeesQuery,
   AdvanceHistoryQuery,
 } from './salary-advances.schema';

@@ -18,7 +18,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { recordSalaryAdvanceSchema } from '@field-sales/shared';
+import {
+  recordSalaryAdvanceSchema,
+  updateSalaryAdvanceSchema,
+} from '@field-sales/shared';
 
 import { ApiError, apiRequest, generateIdempotencyKey } from '../../api/client';
 import {
@@ -76,7 +79,9 @@ interface AdvanceHistoryEntry {
   voidedAt: string | null;
   voidedByName: string | null;
   voidReason: string | null;
-  canVoid: boolean;
+  /** False once a finalised run recovered against it — and, for editing, on the VOIDED rows that predate delete. */
+  canEdit: boolean;
+  canDelete: boolean;
 }
 
 interface AdvanceEmployeeResponse {
@@ -137,12 +142,20 @@ export function AdvanceEmployeeScreen() {
    */
   const [overrideArmed, setOverrideArmed] = useState(false);
 
-  /** The advance whose void-reason sheet is open, and that reason. */
-  const [voidTarget, setVoidTarget] = useState<AdvanceHistoryEntry | null>(
+  /**
+   * The advance the sheet is EDITING, or null when it is recording a new one.
+   * One sheet serves both: the fields are identical, and a second copy of
+   * this form would be a second place for the over-balance rules to drift.
+   */
+  const [editTarget, setEditTarget] = useState<AdvanceHistoryEntry | null>(
     null,
   );
-  const [voidReason, setVoidReason] = useState('');
-  const [voidError, setVoidError] = useState<string | null>(null);
+
+  /** The advance whose delete confirmation is open. */
+  const [deleteTarget, setDeleteTarget] = useState<AdvanceHistoryEntry | null>(
+    null,
+  );
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -174,9 +187,12 @@ export function AdvanceEmployeeScreen() {
     }, [load]),
   );
 
-  function openSheet(): void {
-    setAmountInput('');
-    setNoteInput('');
+  function openSheet(entry?: AdvanceHistoryEntry): void {
+    setEditTarget(entry ?? null);
+    // Prefilled from the row being corrected, so the admin changes the one
+    // figure that is wrong rather than retyping the record.
+    setAmountInput(entry ? entry.amount : '');
+    setNoteInput(entry?.note ?? '');
     setAmountError(null);
     setNoteError(null);
     setSheetError(null);
@@ -204,16 +220,30 @@ export function AdvanceEmployeeScreen() {
     setNoteError(null);
     setSheetError(null);
 
-    const payload = {
-      userId: data.userId,
-      amount,
-      ...(noteInput.trim() ? { note: noteInput.trim() } : {}),
-      ...(overrideArmed ? { acknowledgeExceedsBalance: true } : {}),
-    };
+    const editing = editTarget;
+    const note = noteInput.trim();
+
+    // Editing sends `note: null` to CLEAR one. Recording omits the key
+    // instead: an absent note on a new record is "there wasn't one", while on
+    // an edit it would be indistinguishable from "leave it as it was".
+    const payload = editing
+      ? {
+          amount,
+          note: note ? note : null,
+          ...(overrideArmed ? { acknowledgeExceedsBalance: true } : {}),
+        }
+      : {
+          userId: data.userId,
+          amount,
+          ...(note ? { note } : {}),
+          ...(overrideArmed ? { acknowledgeExceedsBalance: true } : {}),
+        };
 
     // The same schema the API validates with, so an obvious mistake is caught
     // without a round trip. It is NOT the authority — the server re-runs it.
-    const parsed = recordSalaryAdvanceSchema.safeParse(payload);
+    const parsed = editing
+      ? updateSalaryAdvanceSchema.safeParse(payload)
+      : recordSalaryAdvanceSchema.safeParse(payload);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
         const field = issue.path[0];
@@ -226,16 +256,21 @@ export function AdvanceEmployeeScreen() {
 
     setSaving(true);
     try {
-      const next = await apiRequest<AdvanceEmployeeResponse>(
-        '/salary-advances',
-        {
-          method: 'POST',
-          body: parsed.data,
-          idempotencyKey: generateIdempotencyKey(),
-        },
-      );
+      const next = editing
+        ? await apiRequest<AdvanceEmployeeResponse>(
+            `/salary-advances/${editing.id}`,
+            // No idempotency key: PATCH carries the whole corrected record,
+            // so a retry writes the same values rather than a second debit.
+            { method: 'PATCH', body: parsed.data },
+          )
+        : await apiRequest<AdvanceEmployeeResponse>('/salary-advances', {
+            method: 'POST',
+            body: parsed.data,
+            idempotencyKey: generateIdempotencyKey(),
+          });
       setData(next);
       setSheetOpen(false);
+      setEditTarget(null);
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -247,7 +282,11 @@ export function AdvanceEmployeeScreen() {
         // against is the server's current one.
         setOverrideArmed(true);
         setAmountError(err.details?.[0]?.message ?? err.message);
-        setSheetError('Add a reason and press Record anyway to override this.');
+        setSheetError(
+          editing
+            ? 'Add a reason and press Save anyway to override this.'
+            : 'Add a reason and press Record anyway to override this.',
+        );
         void load();
       } else if (err instanceof ApiError && err.code === 'VALIDATION_FAILED') {
         for (const detail of err.details ?? []) {
@@ -260,7 +299,9 @@ export function AdvanceEmployeeScreen() {
         setSheetError(
           err instanceof ApiError
             ? err.message
-            : 'Could not record the advance.',
+            : editing
+              ? 'Could not save the change.'
+              : 'Could not record the advance.',
         );
       }
     } finally {
@@ -269,34 +310,23 @@ export function AdvanceEmployeeScreen() {
   }
 
   /**
-   * Voiding needs a typed reason, so it opens a sheet rather than an alert.
-   *
-   * `Alert.prompt` would do it in one step, but it is iOS-only and this app
-   * ships Android-only — and a reason is not optional here: it is what makes
-   * the reversal an auditable decision instead of a row quietly changing.
+   * Deleting is irreversible, so it goes through a confirmation sheet rather
+   * than firing on the first tap. `Alert` would do it in one step but is
+   * styled by the OS; this matches the sheet the rest of the screen uses.
    */
-  async function voidAdvance(id: string, reason: string): Promise<void> {
-    if (reason.trim().length < 3) {
-      setVoidError('Give a reason of at least 3 characters.');
-      return;
-    }
+  async function deleteAdvance(id: string): Promise<void> {
     setSaving(true);
-    setVoidError(null);
+    setDeleteError(null);
     try {
       const next = await apiRequest<AdvanceEmployeeResponse>(
-        `/salary-advances/${id}/void`,
-        {
-          method: 'POST',
-          body: { reason: reason.trim() },
-          idempotencyKey: generateIdempotencyKey(),
-        },
+        `/salary-advances/${id}`,
+        { method: 'DELETE' },
       );
       setData(next);
-      setVoidTarget(null);
-      setVoidReason('');
+      setDeleteTarget(null);
     } catch (err) {
-      setVoidError(
-        err instanceof ApiError ? err.message : 'Could not void the advance.',
+      setDeleteError(
+        err instanceof ApiError ? err.message : 'Could not delete the advance.',
       );
     } finally {
       setSaving(false);
@@ -561,25 +591,50 @@ export function AdvanceEmployeeScreen() {
                           </Text>
                         ) : null}
 
-                        {entry.canVoid ? (
-                          <Pressable
-                            onPress={() => {
-                              setVoidReason('');
-                              setVoidError(null);
-                              setVoidTarget(entry);
+                        {entry.canEdit || entry.canDelete ? (
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              gap: 18,
+                              paddingTop: 4,
                             }}
-                            style={{ alignSelf: 'flex-start', paddingTop: 4 }}
                           >
-                            <Text
-                              style={{
-                                fontSize: 12,
-                                fontWeight: '700',
-                                color: DANGER,
-                              }}
-                            >
-                              Void
-                            </Text>
-                          </Pressable>
+                            {entry.canEdit ? (
+                              <Pressable
+                                onPress={() => openSheet(entry)}
+                                testID={`advance-edit-${entry.id}`}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: '700',
+                                    color: BLUE,
+                                  }}
+                                >
+                                  Edit
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                            {entry.canDelete ? (
+                              <Pressable
+                                onPress={() => {
+                                  setDeleteError(null);
+                                  setDeleteTarget(entry);
+                                }}
+                                testID={`advance-delete-${entry.id}`}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: '700',
+                                    color: DANGER,
+                                  }}
+                                >
+                                  Delete
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
                         ) : null}
                       </View>
                     );
@@ -601,7 +656,9 @@ export function AdvanceEmployeeScreen() {
           }}
         >
           <Pressable
-            onPress={openSheet}
+            // Wrapped, NOT passed by reference: `openSheet` takes an optional
+            // entry now, and `onPress` would hand it the press event.
+            onPress={() => openSheet()}
             style={{
               height: 52,
               borderRadius: 14,
@@ -629,7 +686,10 @@ export function AdvanceEmployeeScreen() {
       {/* ─── Add-advance sheet ─────────────────────────────────────────── */}
       <Modal
         animationType="slide"
-        onRequestClose={() => setSheetOpen(false)}
+        onRequestClose={() => {
+          setSheetOpen(false);
+          setEditTarget(null);
+        }}
         statusBarTranslucent
         transparent
         visible={sheetOpen}
@@ -657,7 +717,10 @@ export function AdvanceEmployeeScreen() {
           style={{ flex: 1 }}
         >
           <Pressable
-            onPress={() => setSheetOpen(false)}
+            onPress={() => {
+              setSheetOpen(false);
+              setEditTarget(null);
+            }}
             style={{ flex: 1, backgroundColor: 'rgba(11, 11, 15, 0.55)' }}
           />
           <View
@@ -687,7 +750,7 @@ export function AdvanceEmployeeScreen() {
             </View>
 
             <Text style={{ fontSize: 18, fontWeight: '700', color: INK }}>
-              Record an advance
+              {editTarget ? 'Edit this advance' : 'Record an advance'}
             </Text>
             <Text style={{ fontSize: 13, color: MUTED }}>
               {data?.employeeName} ·{' '}
@@ -791,7 +854,10 @@ export function AdvanceEmployeeScreen() {
 
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Pressable
-                onPress={() => setSheetOpen(false)}
+                onPress={() => {
+                  setSheetOpen(false);
+                  setEditTarget(null);
+                }}
                 style={{
                   height: 50,
                   flex: 1,
@@ -834,7 +900,13 @@ export function AdvanceEmployeeScreen() {
                       color: '#FFFFFF',
                     }}
                   >
-                    {overrideArmed ? 'Record anyway' : 'Record advance'}
+                    {overrideArmed
+                      ? editTarget
+                        ? 'Save anyway'
+                        : 'Record anyway'
+                      : editTarget
+                        ? 'Save changes'
+                        : 'Record advance'}
                   </Text>
                 )}
               </Pressable>
@@ -843,16 +915,16 @@ export function AdvanceEmployeeScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ─── Void-reason sheet (Android has no Alert.prompt) ───────────── */}
+      {/* ─── Delete confirmation ───────────────────────────────────────── */}
       <Modal
         animationType="slide"
-        onRequestClose={() => setVoidTarget(null)}
+        onRequestClose={() => setDeleteTarget(null)}
         statusBarTranslucent
         transparent
-        visible={voidTarget !== null}
+        visible={deleteTarget !== null}
       >
         <Pressable
-          onPress={() => setVoidTarget(null)}
+          onPress={() => setDeleteTarget(null)}
           style={{ flex: 1, backgroundColor: 'rgba(11, 11, 15, 0.55)' }}
         />
         <View
@@ -869,46 +941,23 @@ export function AdvanceEmployeeScreen() {
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
           }}
-          testID="advance-void-sheet"
+          testID="advance-delete-sheet"
         >
           <Text style={{ fontSize: 18, fontWeight: '700', color: INK }}>
-            Void this advance?
+            Delete this advance?
           </Text>
           <Text style={{ fontSize: 13, color: MUTED }}>
-            {voidTarget
-              ? `This reverses ${formatAmount(voidTarget.amount)} from ${formatDate(voidTarget.advanceDate)}. `
+            {deleteTarget
+              ? `${formatAmount(deleteTarget.amount)} from ${formatDate(deleteTarget.advanceDate)} will be removed from the history and from every total. `
               : ''}
-            The record stays on file with your reason against it. Nothing is
-            deleted.
+            This cannot be undone.
           </Text>
-          <TextInput
-            multiline
-            onChangeText={(text) => {
-              setVoidReason(text);
-              setVoidError(null);
-            }}
-            placeholder="Reason for voiding"
-            placeholderTextColor={MUTED}
-            style={{
-              minHeight: 64,
-              paddingHorizontal: 12,
-              paddingTop: 10,
-              borderRadius: 12,
-              borderWidth: 1.5,
-              borderColor: voidError ? DANGER : '#CBD2DD',
-              fontSize: 15,
-              color: INK,
-              textAlignVertical: 'top',
-            }}
-            testID="advance-void-reason"
-            value={voidReason}
-          />
-          {voidError ? (
-            <Text style={{ fontSize: 12, color: DANGER }}>{voidError}</Text>
+          {deleteError ? (
+            <Text style={{ fontSize: 12, color: DANGER }}>{deleteError}</Text>
           ) : null}
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Pressable
-              onPress={() => setVoidTarget(null)}
+              onPress={() => setDeleteTarget(null)}
               style={{
                 height: 50,
                 flex: 1,
@@ -925,7 +974,7 @@ export function AdvanceEmployeeScreen() {
             </Pressable>
             <Pressable
               disabled={saving}
-              onPress={() => void voidAdvance(voidTarget?.id ?? '', voidReason)}
+              onPress={() => void deleteAdvance(deleteTarget?.id ?? '')}
               style={{
                 height: 50,
                 flex: 1,
@@ -934,7 +983,7 @@ export function AdvanceEmployeeScreen() {
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
-              testID="advance-void-confirm"
+              testID="advance-delete-confirm"
             >
               {saving ? (
                 <ActivityIndicator color="#FFFFFF" />
@@ -942,7 +991,7 @@ export function AdvanceEmployeeScreen() {
                 <Text
                   style={{ fontSize: 15, fontWeight: '700', color: '#FFFFFF' }}
                 >
-                  Void
+                  Delete
                 </Text>
               )}
             </Pressable>

@@ -6,7 +6,7 @@ Four routes, all new — `03-ARCHITECTURE.md` carries none of them, because adva
 
 All routes are under `/api/v1`. Schemas live in `packages/shared/src/salary-advances.schema.ts` and are wrapped with `createZodDto` in the controller (Constitution rule 5).
 
-**Every route is `@Roles('COMPANY_ADMIN')`, applied per method.** Unlike `salary.controller.ts`, there is no `@Public()` exception here: nothing in this ledger is shareable with the employee, who has no login at all. Three permissions (`salary-advances:create|read|void:company`) are added to the role in `roles.seed.ts` **and** granted to already-seeded databases by `20261209090036_company_admin_advance_permissions`.
+**Every route is `@Roles('COMPANY_ADMIN')`, applied per method.** Unlike `salary.controller.ts`, there is no `@Public()` exception here: nothing in this ledger is shareable with the employee, who has no login at all. Four permissions (`salary-advances:create|read|update|delete:company`) are added to the role in `roles.seed.ts` **and** granted to already-seeded databases by `20261209090036_company_admin_advance_permissions`.
 
 **Money is serialised as a decimal string, never a number.** `5000.00` through `JSON.parse` is a float, and the client performs no arithmetic on it.
 
@@ -74,7 +74,7 @@ One person's balance card and their advance history, newest first.
         "status": "OUTSTANDING",
         "recordedByName": "Mathivanan", "recordedAt": "…",
         "voidedAt": null, "voidedByName": null, "voidReason": null,
-        "canVoid": true }
+        "canEdit": true, "canDelete": true }
     ],
     "nextCursor": null
   }
@@ -85,7 +85,7 @@ One person's balance card and their advance history, newest first.
 
 **`lifetimeTotal`/`lifetimeCount` are the habit**, which is the question that prompted the feature. They ignore voided rows — a reversal is a record that something did not happen.
 
-**`canVoid` is false once any settlement exists**, so the client never offers a control the server will refuse.
+**`canEdit`/`canDelete` are false once any settlement exists**, so the client never offers a control the server will refuse. `canEdit` is additionally false on rows voided before 2026-12-11: those stay readable, not re-openable.
 
 ---
 
@@ -130,24 +130,49 @@ The same shape as `GET /salary-advances/employees/:userId`, refreshed. The clien
 
 ---
 
-## `POST /salary-advances/:id/void`
+## `PATCH /salary-advances/:id`
 
-Reverse an advance. **Requires `Idempotency-Key`.** Audited as `salary-advance.voided`.
+Correct an advance. **No `Idempotency-Key`.** Audited as `salary-advance.updated`.
 
 ```ts
-export const voidSalaryAdvanceSchema = z
-  .object({ reason: z.string().trim().min(3).max(280) })
+export const updateSalaryAdvanceSchema = z
+  .object({
+    amount: decimalAmountSchema,
+    advanceDate: isoCalendarDateSchema.optional(),
+    note: reasonTextSchema.nullable().optional(),
+    acknowledgeExceedsBalance: z.boolean().optional(),
+  })
   .strict();
 ```
 
-**Not a `DELETE`**, and not only because the row survives: this is a recorded decision with an actor and a reason, which is a different thing from the row going away.
+**No key, unlike `POST`.** The guard exists for commands a retry would DUPLICATE; this body is the whole corrected record, so replaying it writes the same values. `POST /salary-advances` keeps the guard precisely because a replay there costs somebody money twice.
 
-**The reason has no optional path.** A reversal with no explanation is indistinguishable from a mistake at month end, and this is the one mutation the ledger permits.
+**No `userId`.** An advance against the wrong PERSON is not a correction but two separate facts — delete it and record it against the right employee, so neither ledger silently gains or loses money.
+
+**The balance check EXCLUDES this advance.** Raising ₹100 to ₹150 is weighed as ₹150 drawn against the month, not ₹250.
+
+**`note: null` clears the note.** Every field is sent rather than patch-style optional, so clearing is expressible.
 
 | Code | Status | When |
 |---|---|---|
 | `SALARY_ADVANCE_ALREADY_SETTLED` | 409 | a finalised run has already recovered against it |
-| `SALARY_ADVANCE_ALREADY_VOIDED` | 409 | already voided |
+| `SALARY_ADVANCE_ALREADY_VOIDED` | 409 | the row was voided before 2026-12-11; delete it instead |
+| `SALARY_ADVANCE_PERIOD_FINALISED` | 409 | the edit would move it into, or out of, a finalised month |
+| `SALARY_ADVANCE_EXCEEDS_BALANCE` | 409 | over balance without `acknowledgeExceedsBalance` + a reason |
+
+---
+
+## `DELETE /salary-advances/:id`
+
+Remove an advance. **No `Idempotency-Key`.** Audited as `salary-advance.deleted`.
+
+**A hard delete**, replacing the struck-through reversal this ledger shipped with (see spec User Story 4, superseded 2026-12-11). The row goes; the audit event — actor, timestamp, advance id — is the only trace that survives, and a mistaken delete is not recoverable from the ledger.
+
+Refused once anything has been recovered against it: `SalaryAdvanceSettlement` rows point at this one and a finalised payslip already deducted the money.
+
+| Code | Status | When |
+|---|---|---|
+| `SALARY_ADVANCE_ALREADY_SETTLED` | 409 | a finalised run has already recovered against it |
 
 Correcting a recovered advance is a **new advance**, recorded like any other — never an edit.
 
