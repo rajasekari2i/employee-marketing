@@ -42,14 +42,33 @@ import { formatAmount } from './salaryFormat';
  * "Users & roles" shows a real count from `GET /users`; "Company settings"
  * shows the fixed architecture defaults every company is created with
  * (`CompanySettings`'s `@default(...)`s) since no endpoint exists yet to
- * change them, so these values are accurate today, not placeholders. Every
- * other tile, the "Today's assignments" banner, and the bottom nav's
- * Visits/Beats/Shops items are honest "coming soon" — matching the design's
- * exact shape/color, but never showing an invented number for a module that
- * doesn't exist yet.
+ * change them, so these values are accurate today, not placeholders.
+ *
+ * The "Today's assignments" banner reads `GET /assignments/today` and opens
+ * the admin's OWN beat — the executive's screen, which a Company Admin may
+ * now run (see `AdminStackParamList`'s beat block). It used to be a
+ * "coming soon" alert under a line that always read "Beat plans not set up
+ * yet".
+ *
+ * What is left unbuilt — Reports, and editing company settings — stays an
+ * honest "coming soon": matching the design's exact shape and colour, but
+ * never showing an invented number for a module that does not exist yet.
  */
 
 /** contracts/me.md's exact `GET /me` response shape. */
+/**
+ * Only what the banner renders from `GET /assignments/today` — the executive's
+ * own screen reads the whole thing, including every stop.
+ */
+interface TodayBeatResponse {
+  assignment: {
+    beatPlanName: string | null;
+    state: 'NOT_STARTED' | 'RUNNING' | 'ENDED';
+    counts: { total: number; completed: number };
+  } | null;
+  noBeatReason: 'NO_BEAT_PLAN' | 'NOT_A_WORKING_DAY' | null;
+}
+
 interface MeResponse {
   id: string;
   name: string;
@@ -139,11 +158,6 @@ const ICON_ATTENDANCE: IconShape[] = [
   { rect: [3, 5, 18, 16, 2] },
   { d: 'M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4' },
 ];
-/** A route pin — the beat the admin runs themselves, not the plans they author. */
-const ICON_MY_BEAT: IconShape[] = [
-  { d: 'M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z' },
-  { d: 'M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z' },
-];
 const ICON_ARROW: IconShape[] = [{ d: 'M9 6l6 6-6 6' }];
 
 interface TileProps {
@@ -196,6 +210,8 @@ export function HomeScreen() {
   const navigation = useNavigation<HomeNavigationProp>();
   const insets = useSafeAreaInsets();
   const [me, setMe] = useState<MeResponse | null>(null);
+  /** Today's own beat, for the banner. Null until it loads, or if it fails. */
+  const [todayBeat, setTodayBeat] = useState<TodayBeatResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const [userCounts, setUserCounts] = useState<{
@@ -340,6 +356,25 @@ export function HomeScreen() {
         // Leave salarySummary null — the tile falls back to a neutral subtitle.
       });
 
+    // The admin's OWN beat for today, behind the banner at the top.
+    //
+    // Note this request has a side effect by design: `GET /assignments/today`
+    // is the one read in the API permitted to write, creating the day's
+    // `DailyAssignment` if a plan covers today. So an admin who merely opens
+    // this screen gets a NOT_STARTED row, exactly as an executive who opens
+    // their dashboard and never starts does. That is the existing behaviour
+    // for the role that runs a beat, not a new one introduced here.
+    void apiRequest<TodayBeatResponse>('/assignments/today')
+      .then((result) => {
+        if (cancelled) {
+          return;
+        }
+        setTodayBeat(result);
+      })
+      .catch(() => {
+        // Leave todayBeat null — the banner falls back to a neutral line.
+      });
+
     // 013-salary-advances: what the company currently has out in advances.
     // `limit=1` because only the two company-wide totals are read here —
     // the roster itself belongs to the screen, not the tile.
@@ -399,6 +434,32 @@ export function HomeScreen() {
       </View>
     );
   }
+
+  /**
+   * The banner's headline. Each branch is a different question the admin is
+   * actually asking: is there a beat for me today, has it started, how far
+   * through is it. A single static line answered none of them.
+   */
+  const todayBeatHeadline = ((): string => {
+    if (todayBeat === null) {
+      // Still loading, or the request failed. Neutral and still truthful —
+      // the banner opens the beat either way.
+      return "Today's beat";
+    }
+    const assignment = todayBeat.assignment;
+    if (assignment === null) {
+      return todayBeat.noBeatReason === 'NOT_A_WORKING_DAY'
+        ? 'Not a working day'
+        : 'No beat assigned to you';
+    }
+    if (assignment.state === 'RUNNING') {
+      return `${assignment.counts.completed} of ${assignment.counts.total} shops done`;
+    }
+    if (assignment.state === 'ENDED') {
+      return 'Day ended';
+    }
+    return "Start today's beat";
+  })();
 
   const usersSubtitle = userCounts
     ? `${userCounts.active} active · ${userCounts.inactive} inactive`
@@ -475,8 +536,23 @@ export function HomeScreen() {
         }}
         style={{ flex: 1 }}
       >
+        {/*
+          The banner is the admin's way into running their own beat — the
+          same screen the executive lands on at sign-in, reached from the
+          control the board already draws here rather than from a second
+          entry point invented beside it.
+
+          It states the day rather than just opening it: "Beat plans not set
+          up yet" was a placeholder from before any of this existed, and a
+          banner that always says the same thing is a banner nobody reads.
+
+          Tapping it always opens the beat, even with nothing assigned —
+          `TodaysBeat` explains why (no plan / not a working day) far better
+          than a dead button does.
+        */}
         <Pressable
-          onPress={() => comingSoon("Today's assignments")}
+          onPress={() => navigation.navigate('TodaysBeat')}
+          testID="admin-home-todays-beat"
           style={{
             backgroundColor: BLUE,
             borderRadius: 18,
@@ -491,7 +567,7 @@ export function HomeScreen() {
               Today&apos;s assignments
             </Text>
             <Text style={{ fontSize: 20, fontWeight: '700', color: '#FFFFFF' }}>
-              Beat plans not set up yet
+              {todayBeatHeadline}
             </Text>
           </View>
           <OutlineIcon
@@ -575,18 +651,6 @@ export function HomeScreen() {
             }
             subtitle="Mark today's attendance"
             title="Attendance"
-          />
-          {/*
-            The admin running a route themselves, which the pilot's owner
-            does. This is the EXECUTIVE's screen, registered a second time on
-            this stack rather than copied — see `AdminStackParamList`'s beat
-            block. No board covers it; it reuses this board's tile exactly.
-          */}
-          <Tile
-            icon={ICON_MY_BEAT}
-            onPress={() => navigation.navigate('TodaysBeat')}
-            subtitle="Run your own beat"
-            title="My beat"
           />
         </View>
 
