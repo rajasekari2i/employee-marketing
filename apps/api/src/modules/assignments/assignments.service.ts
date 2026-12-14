@@ -106,6 +106,28 @@ type AssignmentRow = Prisma.DailyAssignmentGetPayload<{
   };
 }> & { stops: StopRow[] };
 
+/** The beat plan a day's route is frozen from — {@link AssignmentsService.planSelect}'s shape. */
+type PlanForDay = Prisma.BeatPlanGetPayload<{
+  select: {
+    id: true;
+    name: true;
+    shops: {
+      select: {
+        sequence: true;
+        shopId: true;
+        shop: {
+          select: {
+            verificationRadiusMeters: true;
+            latitude: true;
+            longitude: true;
+            locationStatus: true;
+          };
+        };
+      };
+    };
+  };
+}>;
+
 /**
  * Backs `GET /assignments/today`, `POST /assignments/:id/start` and
  * `POST /assignments/:id/end` (005-executive-dashboard; shapes per
@@ -160,6 +182,30 @@ export class AssignmentsService {
     stops: { select: this.stopSelect },
   } as const;
 
+  /** Everything a day's stops are frozen from — see {@link findPlanForDay}. */
+  private readonly planSelect = {
+    id: true,
+    name: true,
+    shops: {
+      select: {
+        sequence: true,
+        shopId: true,
+        shop: {
+          select: {
+            verificationRadiusMeters: true,
+            // 006-visit-outcomes (research.md §4): frozen onto the stop so a
+            // visit is measured against the location in force when it was
+            // RECORDED, not when it was received.
+            latitude: true,
+            longitude: true,
+            locationStatus: true,
+          },
+        },
+      },
+      orderBy: { sequence: 'asc' },
+    },
+  } as const;
+
   private tx(): AssignmentsTx {
     const store = this.cls.get();
     return (store?.tx as AssignmentsTx | undefined) ?? prisma;
@@ -195,8 +241,24 @@ export class AssignmentsService {
     });
 
     if (existing) {
+      // A day that already exists with NO plan behind it is not necessarily
+      // a day with no plan: since 007-extra-shops this read creates a row
+      // the first time anyone opens the dashboard, so an executive who
+      // opened the app this morning has an empty row for today — and a beat
+      // assigned to them later the same day used to stay invisible until
+      // tomorrow, because this branch returned that frozen empty row
+      // forever. {@link adoptPlanAssignedLater} closes exactly that window.
+      const row =
+        (await this.adoptPlanAssignedLater(
+          tx,
+          companyId,
+          executiveId,
+          businessDate,
+          existing,
+        )) ?? existing;
+
       return {
-        assignment: this.toView(existing, businessDate),
+        assignment: this.toView(row, businessDate),
         // 007-extra-shops: a plan-less day is now a real row, so that it can
         // be started and can hold extra stops (PRD FR-ASSIGN-10). The
         // no-beat card must still explain WHY the day is empty, so the
@@ -204,7 +266,7 @@ export class AssignmentsService {
         // exists — the response shape is unchanged, `assignment` is simply
         // no longer null in that case.
         noBeatReason:
-          existing.beatPlanId === null
+          row.beatPlanId === null
             ? await this.resolveNoBeatReason(tx, executiveId, businessDate)
             : null,
       };
@@ -330,6 +392,167 @@ export class AssignmentsService {
   }
 
   /**
+   * The one active plan of this executive's that covers `businessDate`'s
+   * weekday, with everything a day's stops are frozen from.
+   *
+   * **Chosen in SQL, not filtered afterwards** — not "an active plan of this
+   * executive's", then asked whether it happens to cover today. An executive
+   * has as many plans as they have routes, and the pilot runs one per
+   * weekday, so picking an arbitrary one left the day empty whenever
+   * Postgres handed back a plan for a different day. FR-ASSIGN-01 is
+   * explicit about the intended set: "every active executive **whose beat
+   * plan includes that weekday**".
+   *
+   * Shared by {@link ensureTodayRoute} (a day being created) and
+   * {@link adoptPlanAssignedLater} (a day that already exists): both ask the
+   * same question, and two copies of it would be two chances to drift apart
+   * on which plan today's route comes from.
+   */
+  private async findPlanForDay(
+    tx: AssignmentsTx,
+    executiveId: string,
+    businessDate: string,
+  ): Promise<PlanForDay | null> {
+    return tx.beatPlan.findFirst({
+      where: {
+        executiveId,
+        isActive: true,
+        workingDays: { has: this.clock.weekdayOf(businessDate) },
+      },
+      // Two plans covering one weekday is a master-data mistake rather than
+      // a supported arrangement, but it must not make the day depend on
+      // Postgres's row order: the oldest wins, every day, until an admin
+      // deactivates one.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: this.planSelect,
+    });
+  }
+
+  /** The company-wide fallback radius, used for any shop with no override. */
+  private async defaultRadius(
+    tx: AssignmentsTx,
+    companyId: string,
+  ): Promise<number> {
+    const settings = await tx.companySettings.findUnique({
+      where: { companyId },
+      select: { defaultRadiusMeters: true },
+    });
+    return settings?.defaultRadiusMeters ?? 5;
+  }
+
+  /** One day's planned stops, frozen from the plan (FR-007). */
+  private stopsFromPlan(
+    companyId: string,
+    planShops: PlanForDay['shops'],
+    defaultRadius: number,
+  ): Prisma.AssignmentStopUncheckedCreateWithoutAssignmentInput[] {
+    return planShops.map((planShop) => ({
+      companyId,
+      shopId: planShop.shopId,
+      sequence: planShop.sequence,
+      source: 'PLAN' as const,
+      status: 'PENDING' as const,
+      // Frozen at creation from the shop's override or the company
+      // default — never re-resolved when the day is read.
+      effectiveRadiusMeters:
+        planShop.shop.verificationRadiusMeters ?? defaultRadius,
+      // 006-visit-outcomes: the coordinate a visit at this stop is
+      // measured against, frozen now. Only an APPROVED pin counts —
+      // a pending one cannot accept an outcome, and a shop with no
+      // pin leaves these null until the executive captures one
+      // (shop-pin.service.ts fills them in then).
+      shopLatitude:
+        planShop.shop.locationStatus === 'APPROVED'
+          ? planShop.shop.latitude
+          : null,
+      shopLongitude:
+        planShop.shop.locationStatus === 'APPROVED'
+          ? planShop.shop.longitude
+          : null,
+    }));
+  }
+
+  /**
+   * Materialises a beat plan onto a day that already exists **without** one,
+   * and returns the day it became — or null when there is still no plan to
+   * adopt, which is the common case and costs one indexed read.
+   *
+   * Why this exists: since 007-extra-shops, `GET /assignments/today` creates
+   * a row the first time anyone opens the dashboard, even on a day with no
+   * plan behind it. So an executive who opened the app in the morning, or an
+   * admin whose home banner read their day, already has an empty row for
+   * today — and a beat assigned to them an hour later stayed invisible until
+   * the next day, because {@link getToday} returned that frozen row
+   * unchanged. The admin had done everything right and the executive's
+   * dashboard still said there was no beat.
+   *
+   * This is **not** a hole in the frozen-snapshot rule (CLAUDE.md rule 4).
+   * That rule protects a snapshot that exists: a plan edit must never rewrite
+   * stops already on a day. A plan-less day holds no snapshot to protect, so
+   * the plan is written onto it once and frozen from then on, exactly as if
+   * the day had been created after the assignment.
+   *
+   * Three things keep it narrow:
+   * - only a day with `beatPlanId === null` — a day that already has a plan
+   *   is never re-pointed at another one;
+   * - never an `ENDED` day — a finished day is history, however empty;
+   * - shops already on the day (extras the executive added before the plan
+   *   arrived) are skipped rather than duplicated, which `@@unique([assignmentId, shopId])`
+   *   would refuse anyway.
+   */
+  private async adoptPlanAssignedLater(
+    tx: AssignmentsTx,
+    companyId: string,
+    executiveId: string,
+    businessDate: string,
+    existing: AssignmentRow,
+  ): Promise<AssignmentRow | null> {
+    if (existing.beatPlanId !== null || existing.status === 'ENDED') {
+      return null;
+    }
+
+    const plan = await this.findPlanForDay(tx, executiveId, businessDate);
+    if (!plan) {
+      return null;
+    }
+
+    const alreadyOnDay = new Set(existing.stops.map((stop) => stop.shop.id));
+    const missing = plan.shops.filter(
+      (planShop) => !alreadyOnDay.has(planShop.shopId),
+    );
+    const defaultRadius = await this.defaultRadius(tx, companyId);
+
+    try {
+      return await tx.dailyAssignment.update({
+        where: { id: existing.id },
+        data: {
+          beatPlanId: plan.id,
+          // Snapshot, as at creation — the name is copied, never joined.
+          beatPlanName: plan.name,
+          stops: {
+            create: this.stopsFromPlan(companyId, missing, defaultRadius),
+          },
+        },
+        select: this.assignmentSelect,
+      });
+    } catch (error) {
+      // Two devices refreshing at once both adopt; the loser's stop insert
+      // hits `@@unique([assignmentId, shopId])`. Same posture as
+      // {@link ensureTodayRoute}'s race: not an error, re-read the winner.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return tx.dailyAssignment.findFirst({
+          where: { id: existing.id },
+          select: this.assignmentSelect,
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Builds today's route from the executive's active beat plan and freezes it
    * (FR-007): the plan's name and each stop's effective radius are **copied**,
    * so a later edit to the plan, the shop or company settings can never
@@ -347,48 +570,7 @@ export class AssignmentsService {
     executiveId: string,
     businessDate: string,
   ): Promise<TodayResult> {
-    const plan = await tx.beatPlan.findFirst({
-      // **The plan that covers THIS weekday, chosen in SQL** — not "an
-      // active plan of this executive's", then asked whether it happens to
-      // cover today. An executive has as many plans as they have routes,
-      // and the pilot runs one per weekday, so the old query picked an
-      // arbitrary one and the day came out empty whenever Postgres handed
-      // back a plan for a different day. FR-ASSIGN-01 is explicit about the
-      // intended set: "every active executive **whose beat plan includes
-      // that weekday**".
-      where: {
-        executiveId,
-        isActive: true,
-        workingDays: { has: this.clock.weekdayOf(businessDate) },
-      },
-      // Two plans covering one weekday is a master-data mistake rather than
-      // a supported arrangement, but it must not make the day depend on
-      // Postgres's row order: the oldest wins, every day, until an admin
-      // deactivates one.
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      select: {
-        id: true,
-        name: true,
-        shops: {
-          select: {
-            sequence: true,
-            shopId: true,
-            shop: {
-              select: {
-                verificationRadiusMeters: true,
-                // 006-visit-outcomes (research.md §4): frozen onto the stop
-                // below so a visit is measured against the location in force
-                // when it was RECORDED, not when it was received.
-                latitude: true,
-                longitude: true,
-                locationStatus: true,
-              },
-            },
-          },
-          orderBy: { sequence: 'asc' },
-        },
-      },
-    });
+    const plan = await this.findPlanForDay(tx, executiveId, businessDate);
 
     // 007-extra-shops (research.md §7, contracts/extra-shops.md "Changed
     // behaviour"): these two cases used to return `{ assignment: null }` and
@@ -411,12 +593,7 @@ export class AssignmentsService {
 
     /** Only a day that a plan actually covers starts with stops on it. */
     const planShops = plan ? plan.shops : [];
-
-    const settings = await tx.companySettings.findUnique({
-      where: { companyId },
-      select: { defaultRadiusMeters: true },
-    });
-    const defaultRadius = settings?.defaultRadiusMeters ?? 5;
+    const defaultRadius = await this.defaultRadius(tx, companyId);
 
     try {
       const created = await tx.dailyAssignment.create({
@@ -429,30 +606,7 @@ export class AssignmentsService {
           // a day that already happened.
           beatPlanName: plan?.name ?? null,
           stops: {
-            create: planShops.map((planShop) => ({
-              companyId,
-              shopId: planShop.shopId,
-              sequence: planShop.sequence,
-              source: 'PLAN' as const,
-              status: 'PENDING' as const,
-              // Frozen at creation from the shop's override or the company
-              // default — never re-resolved when the day is read.
-              effectiveRadiusMeters:
-                planShop.shop.verificationRadiusMeters ?? defaultRadius,
-              // 006-visit-outcomes: the coordinate a visit at this stop is
-              // measured against, frozen now. Only an APPROVED pin counts —
-              // a pending one cannot accept an outcome, and a shop with no
-              // pin leaves these null until the executive captures one
-              // (shop-pin.service.ts fills them in then).
-              shopLatitude:
-                planShop.shop.locationStatus === 'APPROVED'
-                  ? planShop.shop.latitude
-                  : null,
-              shopLongitude:
-                planShop.shop.locationStatus === 'APPROVED'
-                  ? planShop.shop.longitude
-                  : null,
-            })),
+            create: this.stopsFromPlan(companyId, planShops, defaultRadius),
           },
         },
         select: this.assignmentSelect,
