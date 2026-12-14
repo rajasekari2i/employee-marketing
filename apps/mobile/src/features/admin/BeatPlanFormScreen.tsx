@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RouteProp } from '@react-navigation/native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -182,6 +182,18 @@ export function BeatPlanFormScreen() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  /**
+   * The message sits at the END of the form, while Save is pinned to the
+   * footer — so a refused save could leave the admin tapping a button that
+   * appeared to do nothing, with the reason scrolled off screen. The form
+   * now scrolls to it.
+   */
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  function rejectSubmit(message: string): void {
+    setSubmitError(message);
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }
+
   useEffect(() => {
     let cancelled = false;
     // Two calls, not one: `GET /users` filters by a SINGLE role, and asking
@@ -277,7 +289,11 @@ export function BeatPlanFormScreen() {
     const schema = isEditing ? updateBeatPlanSchema : createBeatPlanSchema;
     const parsed = schema.safeParse(payload);
     if (!parsed.success) {
-      setSubmitError(parsed.error.issues[0]?.message ?? 'Invalid input.');
+      // The shared contract is what refuses an empty `workingDays` or
+      // `shopIds` — not a rule written again here (Constitution rule 5), so
+      // the API refuses the same save and the two can never disagree about
+      // what a usable beat plan is.
+      rejectSubmit(parsed.error.issues[0]?.message ?? 'Invalid input.');
       return;
     }
 
@@ -298,7 +314,7 @@ export function BeatPlanFormScreen() {
       }
       navigation.goBack();
     } catch (error) {
-      setSubmitError(errorMessageFor(error));
+      rejectSubmit(errorMessageFor(error));
     } finally {
       setSubmitting(false);
     }
@@ -307,6 +323,7 @@ export function BeatPlanFormScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: BG }}>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={{
           paddingTop: 52,
           paddingHorizontal: 20,
