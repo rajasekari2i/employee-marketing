@@ -34,7 +34,11 @@ import {
   type IconShape,
 } from '../../components/icons/OutlineIcon';
 import { GOOGLE_MAPS_API_KEY } from '../../config';
-import { getCurrentPosition, locationFailureMessage } from '../../lib/location';
+import {
+  acquireAccuratePosition,
+  getCurrentPosition,
+  locationFailureMessage,
+} from '../../lib/location';
 import {
   cameraPermissionMessage,
   ensureCameraPermission,
@@ -95,6 +99,14 @@ interface GeocodeResponse {
 }
 
 const MAX_PHOTOS = 3;
+
+/**
+ * What `useCurrentLocation` aims for before it stops waiting. The same 20 m
+ * the server's pin gate uses by default (`CompanySettings.maxAccuracyMeters`)
+ * — not enforced here, just the point at which waiting longer stops being
+ * worth it.
+ */
+const PIN_TARGET_ACCURACY_METERS = 20;
 
 const ICON_CLOSE: IconShape[] = [{ d: 'M6 6l12 12M18 6L6 18' }];
 const ICON_BACK: IconShape[] = [{ d: 'M15 18l-6-6 6-6' }];
@@ -682,11 +694,20 @@ export function ShopFormScreen() {
    * here. Nothing in the contract gates it on this endpoint, and inventing
    * a client-only threshold would be a rule the server does not share —
    * the admin can see the figure and drag the pin if it looks wrong.
+   *
+   * It listens until the fix stops improving rather than taking the first
+   * one GPS offers (see `acquireAccuratePosition`): the first reading at a
+   * shopfront is routinely 40 m, and this coordinate is what every later
+   * visit is measured against. Since nothing here *gates* on accuracy, a
+   * coarse fix that never improves is still used — with its figure shown —
+   * instead of being refused.
    */
   async function useCurrentLocation(): Promise<void> {
     setLocating(true);
     try {
-      const fix = await getCurrentPosition('fresh');
+      const fix = await acquireAccuratePosition({
+        targetAccuracyMeters: PIN_TARGET_ACCURACY_METERS,
+      });
       if (!fix.ok) {
         Alert.alert(
           'Location unavailable',
