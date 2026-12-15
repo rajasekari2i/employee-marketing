@@ -208,7 +208,7 @@ model CompanySettings {
   eveningSessionStart   String   @default("14:00") @map("evening_session_start")
   delay1hMinutes        Int      @default(60) @map("delay_1h_minutes")
   delay2hMinutes        Int      @default(120) @map("delay_2h_minutes")
-  autoApproveExecPins   Boolean  @default(false) @map("auto_approve_exec_pins")
+  autoApproveExecPins   Boolean  @default(true) @map("auto_approve_exec_pins")
   beatNotStartedAt      String   @default("10:30") @map("beat_not_started_at")
   beatNotEndedAt        String   @default("20:00") @map("beat_not_ended_at")
   beatAutoCloseAt       String   @default("23:00") @map("beat_auto_close_at")

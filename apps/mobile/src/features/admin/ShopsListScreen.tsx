@@ -58,7 +58,13 @@ export interface ShopSummaryForEdit {
   city: string | null;
   state: string | null;
   postalCode: string | null;
-  pinStatus: 'NONE' | 'APPROVED';
+  /**
+   * The server has always been able to send `PENDING_VERIFICATION` — it is
+   * what an executive's field capture becomes at a company that does not
+   * auto-approve — and this type said otherwise, so those shops fell
+   * through the chip below as "No pin" and had no way to be acted on.
+   */
+  pinStatus: 'NONE' | 'APPROVED' | 'PENDING_VERIFICATION';
   latitude: number | null;
   longitude: number | null;
   locationSource: 'MAP_SEARCH' | 'MANUAL_DRAG' | null;
@@ -110,11 +116,20 @@ const ICON_CHEVRON_DOWN: IconShape[] = [{ d: 'M6 9l6 6 6-6' }];
 const ICON_PLUS: IconShape[] = [{ d: 'M12 5v14M5 12h14' }];
 const ICON_CHECK: IconShape[] = [{ d: 'M20 6L9 17l-5-5' }];
 
-/** Pin-saved: #E3EBFC/#1E3A8A; No-pin: #FCEFD9/#7A4105 (board 4.8's own `ok`/`miss` chip colors). */
-function pinChipColors(pinStatus: 'NONE' | 'APPROVED') {
-  return pinStatus === 'APPROVED'
-    ? { bg: '#E3EBFC', fg: '#1E3A8A', label: 'Pin saved' }
-    : { bg: '#FCEFD9', fg: '#7A4105', label: 'No pin' };
+/**
+ * Pin-saved: #E3EBFC/#1E3A8A; No-pin: #FCEFD9/#7A4105 (board 4.8's own
+ * `ok`/`miss` chip colors). The third state only occurs at a company that
+ * has turned `autoApproveExecPins` off — rare, but it must not render as
+ * "No pin", which is what the old two-value type made it do.
+ */
+function pinChipColors(pinStatus: ShopSummaryForEdit['pinStatus']) {
+  if (pinStatus === 'APPROVED') {
+    return { bg: '#E3EBFC', fg: '#1E3A8A', label: 'Pin saved' };
+  }
+  if (pinStatus === 'PENDING_VERIFICATION') {
+    return { bg: '#EDE9FE', fg: '#5B21B6', label: 'Pin pending' };
+  }
+  return { bg: '#FCEFD9', fg: '#7A4105', label: 'No pin' };
 }
 
 function addressLine(shop: ShopSummaryForEdit): string {

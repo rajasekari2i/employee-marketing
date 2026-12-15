@@ -36,7 +36,15 @@ export interface ShopListItem {
   city: string | null;
   state: string | null;
   postalCode: string | null;
-  pinStatus: 'NONE' | 'APPROVED';
+  /**
+   * `PENDING_VERIFICATION` is reachable whenever a company turns
+   * `autoApproveExecPins` off, and this type claimed it was not — the cast
+   * in `toListItem` made that claim true at compile time and false on the
+   * wire, so such a shop rendered as "No pin" in the admin app. The product
+   * auto-approves by default now, which makes the state rare rather than
+   * impossible; the type says what the server can actually send.
+   */
+  pinStatus: 'NONE' | 'APPROVED' | 'PENDING_VERIFICATION';
   /** Both `null` unless `pinStatus` is `APPROVED` — this is what lets the edit form redraw the existing pin (spec.md US3 Acceptance Scenario 1: the form opens "pre-filled with that shop's current data"). Returned to the Company Admin only; this is not the Marketing-Executive-facing visit-flags rule (CLAUDE.md's role-visibility rule), which is about `distanceMeters`/`isExceedRange`, not a shop's own coordinates. */
   latitude: number | null;
   longitude: number | null;
@@ -506,7 +514,7 @@ export class ShopsService {
       city: row.city,
       state: row.state,
       postalCode: row.postalCode,
-      pinStatus: row.locationStatus as 'NONE' | 'APPROVED',
+      pinStatus: row.locationStatus as ShopListItem['pinStatus'],
       latitude: row.latitude?.toNumber() ?? null,
       longitude: row.longitude?.toNumber() ?? null,
       locationSource: (row.locationSource as LocationSource | null) ?? null,

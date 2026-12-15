@@ -243,7 +243,9 @@ export class VisitsService {
         shopLongitude: true,
         // 008-my-visits: businessDate is snapshotted onto the visit below.
         assignment: { select: { status: true, businessDate: true } },
-        shop: { select: { locationStatus: true } },
+        shop: {
+          select: { locationStatus: true, latitude: true, longitude: true },
+        },
       },
     });
 
@@ -271,11 +273,45 @@ export class VisitsService {
         'An outcome is already recorded for this shop today.',
       );
     }
-    if (stop.shop.locationStatus !== 'APPROVED' || stop.shopLatitude === null) {
+    if (stop.shop.locationStatus !== 'APPROVED') {
       throw new AppError(
         'SHOP_PIN_REQUIRED',
         "This shop's location must be saved before an outcome can be recorded.",
       );
+    }
+
+    // The shop IS approved but this stop was frozen before the pin existed,
+    // so it carries no coordinate of its own — the ordinary case for a shop
+    // whose pin was captured or approved after today's route was built.
+    //
+    // Adopting the shop's approved coordinate here is not a crack in the
+    // frozen-snapshot rule (CLAUDE.md rule 4): that rule protects a
+    // snapshot that EXISTS, so that a pin moved later can never re-measure
+    // a visit already recorded against the old one. A null is not a
+    // snapshot to protect, and the alternative was refusing the submission
+    // outright — which is what left an executive blocked at a shop whose
+    // pin an admin had just approved, with nothing on either screen
+    // explaining why approval had changed nothing.
+    //
+    // Written back onto the stop in the same transaction, so the visit
+    // below and every later read agree on one coordinate rather than
+    // re-deriving it.
+    if (stop.shopLatitude === null || stop.shopLongitude === null) {
+      if (stop.shop.latitude === null || stop.shop.longitude === null) {
+        throw new AppError(
+          'SHOP_PIN_REQUIRED',
+          "This shop's location must be saved before an outcome can be recorded.",
+        );
+      }
+      await tx.assignmentStop.update({
+        where: { id: stop.id },
+        data: {
+          shopLatitude: stop.shop.latitude,
+          shopLongitude: stop.shop.longitude,
+        },
+      });
+      stop.shopLatitude = stop.shop.latitude;
+      stop.shopLongitude = stop.shop.longitude;
     }
 
     // 3. Resolve the outcome's own data — and validate the masters are

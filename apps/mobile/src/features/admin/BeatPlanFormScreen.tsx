@@ -74,7 +74,8 @@ interface ExecutiveOption {
 interface PlanShop {
   id: string;
   name: string;
-  pinStatus: 'NONE' | 'APPROVED';
+  /** Widened with the server's third state — see `ShopsListScreen`. */
+  pinStatus: 'NONE' | 'APPROVED' | 'PENDING_VERIFICATION';
 }
 
 const DAYS: Array<{ value: number; label: string }> = [
@@ -152,7 +153,10 @@ const INPUT_STYLE = {
 };
 
 /** Pin-saved: `#E3EBFC`/`#1E3A8A`; No-pin: `#FCEFD9`/`#7A4105` — the same pair boards 4.6/4.8/4.9 all use for a shop's pin status. */
-function pinChipColors(pinStatus: 'NONE' | 'APPROVED') {
+function pinChipColors(pinStatus: PlanShop['pinStatus']) {
+  if (pinStatus === 'PENDING_VERIFICATION') {
+    return { bg: '#EDE9FE', fg: '#5B21B6', label: 'Pin pending' };
+  }
   return pinStatus === 'APPROVED'
     ? { bg: '#E3EBFC', fg: '#1E3A8A', label: 'Pin' }
     : { bg: '#FCEFD9', fg: '#7A4105', label: 'No pin' };
