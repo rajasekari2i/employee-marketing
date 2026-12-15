@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   useNavigation,
   useRoute,
@@ -14,7 +14,10 @@ import {
   OutlineIcon,
   type IconShape,
 } from '../../components/icons/OutlineIcon';
-import { getCurrentPosition, locationFailureMessage } from '../../lib/location';
+import {
+  acquireAccuratePosition,
+  locationFailureMessage,
+} from '../../lib/location';
 import { enqueue, sync } from '../../lib/outbox';
 import type { ExecutiveStackParamList } from '../../navigation/RootNavigator';
 import {
@@ -79,28 +82,58 @@ export function CaptureShopPinScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /**
+   * Set once the executive drags the marker: from then on a better GPS fix
+   * updates the accuracy figure but must not move their pin back off the
+   * shop door.
+   */
+  const dragged = useRef(false);
+
   const readPosition = useCallback(async () => {
     setReading(true);
     setError(null);
-    // `fresh`, not the default: the server REFUSES a pin coarser than the
-    // company's limit, so a cached reading that already failed the gate is
-    // worthless here — and handing it back is what made Retry GPS look
-    // broken. This asks the hardware every time.
-    const fix = await getCurrentPosition('fresh');
+    dragged.current = false;
+
+    // Subscribes until the fix is good enough to save, rather than asking
+    // once and taking whatever arrives first. GPS converges — the first fix
+    // at a shop door is routinely 40 m and walks down to under 10 m over the
+    // next half minute — so a single read either timed out during the cold
+    // search or returned a figure the server was always going to refuse.
+    // Every improvement lands on screen as it happens, so the map and the
+    // accuracy figure appear within seconds instead of after a minute of
+    // spinner.
+    const fix = await acquireAccuratePosition({
+      targetAccuracyMeters: maxAccuracyMeters,
+      onProgress: (position) => {
+        if (!dragged.current) {
+          setPoint({
+            latitude: position.latitude,
+            longitude: position.longitude,
+          });
+          setSource('GPS');
+        }
+        setAccuracy(position.accuracyMeters);
+        setCapturedAt(position.capturedAt);
+      },
+    });
+
     if (!fix.ok) {
       setError(locationFailureMessage(fix.failure, 'Retry GPS'));
       setReading(false);
       return;
     }
-    setPoint({
-      latitude: fix.position.latitude,
-      longitude: fix.position.longitude,
-    });
+
+    if (!dragged.current) {
+      setPoint({
+        latitude: fix.position.latitude,
+        longitude: fix.position.longitude,
+      });
+      setSource('GPS');
+    }
     setAccuracy(fix.position.accuracyMeters);
     setCapturedAt(fix.position.capturedAt);
-    setSource('GPS');
     setReading(false);
-  }, []);
+  }, [maxAccuracyMeters]);
 
   useEffect(() => {
     void readPosition();
@@ -254,6 +287,7 @@ export function CaptureShopPinScreen() {
                 coordinate={point}
                 draggable
                 onDragEnd={(event) => {
+                  dragged.current = true;
                   setPoint(event.nativeEvent.coordinate);
                   // Dragged by hand — the source changes, and the recorded
                   // accuracy no longer describes this point, so the reading
@@ -323,7 +357,12 @@ export function CaptureShopPinScreen() {
                 ? 'Reading…'
                 : accurateEnough
                   ? 'Good enough to save'
-                  : 'Too low — retry'}
+                  : // Still listening: the figure is on its way down, and
+                    // "Too low — retry" would send the executive to restart
+                    // the very search that is about to succeed.
+                    reading
+                    ? 'Improving…'
+                    : 'Too low — retry'}
             </Text>
           </View>
         </View>
@@ -335,7 +374,14 @@ export function CaptureShopPinScreen() {
           </Text>
         ) : null}
 
-        {!accurateEnough && accuracy !== null ? (
+        {reading ? (
+          <Text style={{ fontSize: 12, color: MUTED, lineHeight: 17 }}>
+            Finding your exact position. Stand still at the shop door — this can
+            take up to a minute, and the accuracy above improves as it works.
+          </Text>
+        ) : null}
+
+        {!accurateEnough && accuracy !== null && !reading ? (
           <Text
             style={{ fontSize: 12, color: CHIP_PIN_MISSING_FG, lineHeight: 17 }}
           >

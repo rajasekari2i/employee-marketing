@@ -33,7 +33,11 @@ export interface BeatPlanSummaryForEdit {
   executive: { id: string; name: string } | null;
   workingDays: number[];
   isActive: boolean;
-  shops: Array<{ id: string; name: string; pinStatus: 'NONE' | 'APPROVED' }>;
+  shops: Array<{
+    id: string;
+    name: string;
+    pinStatus: 'NONE' | 'APPROVED' | 'PENDING_VERIFICATION';
+  }>;
 }
 
 interface BeatPlansListResponse {

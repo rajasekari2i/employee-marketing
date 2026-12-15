@@ -90,7 +90,7 @@ interface UsersListResponse {
 }
 
 interface ShopsListResponse {
-  items: Array<{ pinStatus: 'NONE' | 'APPROVED' }>;
+  items: Array<{ pinStatus: 'NONE' | 'APPROVED' | 'PENDING_VERIFICATION' }>;
   nextCursor: string | null;
   /** Server-counted; see `shops.service.ts`'s `list`. */
   total: number;
