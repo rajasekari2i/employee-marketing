@@ -3,12 +3,14 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
   Text,
   View,
 } from 'react-native';
+import { launchCamera } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -19,6 +21,15 @@ import {
 import type { RoleKey } from '@field-sales/shared';
 
 import { ROLE_LABELS } from '../admin/adminDesign';
+import {
+  ShopPhotoPill,
+  ShopPhotosSheet,
+  type ShopPhoto,
+} from '../../components/ShopPhotosSheet';
+import {
+  cameraPermissionMessage,
+  ensureCameraPermission,
+} from '../../lib/permissions';
 import { AccountMenu } from '../../components/AccountMenu';
 import { ExecutiveBottomNav } from '../../components/ExecutiveBottomNav';
 import type { ExecutiveStackParamList } from '../../navigation/RootNavigator';
@@ -112,6 +123,9 @@ const ICON_WARN: IconShape[] = [
   { d: 'M12 10v5M12 18h.01' },
 ];
 
+/** FR-007's cap, mirrored from the API's own `MAX_SHOP_PHOTOS`. */
+const MAX_SHOP_PHOTOS = 3;
+
 type BeatState = 'NOT_STARTED' | 'RUNNING' | 'ENDED';
 type Tab = 'todo' | 'done' | 'all';
 
@@ -132,6 +146,8 @@ interface Stop {
     // below already does the right thing with it (anything but APPROVED
     // goes to capture), so this is the type catching up with the server.
     pinStatus: 'NONE' | 'PENDING_VERIFICATION' | 'APPROVED';
+    /** Same shape the admin directory carries — see `ShopPhotosSheet`. */
+    photos: ShopPhoto[];
   };
   previousOutcome: string | null;
 }
@@ -229,6 +245,93 @@ export function TodaysBeatScreen() {
       });
   }, []);
 
+  /**
+   * The shop whose photos the sheet is showing — the SHOP id, not the stop,
+   * and not the row itself: a refresh replaces every row object, and the
+   * sheet has to keep showing the shop it was opened on.
+   */
+  const [photoSheetShopId, setPhotoSheetShopId] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  /**
+   * The design's two behaviours for the card pill (board "Shop list · tap
+   * photo icon"): a shop WITH photos opens the sheet, a shop with none goes
+   * straight to the camera, because opening an empty sheet only to press
+   * its add tile is a step that buys nothing.
+   */
+  function openPhotos(stop: Stop): void {
+    if (stop.shop.photos.length > 0) {
+      setPhotoSheetShopId(stop.shop.id);
+      return;
+    }
+    void addPhoto(stop.shop.id);
+  }
+
+  /**
+   * Camera → `POST /shops/:id/photos` → reload the day, so the new photo is
+   * on the row and in the sheet.
+   *
+   * **Not queued through the outbox**, unlike everything else this screen
+   * sends. The queue exists for work an executive cannot redo — a visit, a
+   * pin, an extra stop are each tied to a moment and a place — whereas a
+   * photo of a shopfront can be taken again on the spot, and multipart
+   * bodies are not what `outbox.ts` stores. So a failed upload says so and
+   * the executive retries, rather than sitting in a queue claiming to be
+   * saved.
+   */
+  async function addPhoto(shopId: string): Promise<void> {
+    const permission = await ensureCameraPermission();
+    if (permission !== 'GRANTED') {
+      Alert.alert('Camera unavailable', cameraPermissionMessage(permission));
+      return;
+    }
+
+    const result = await launchCamera({ mediaType: 'photo', quality: 0.8 });
+    if (result.didCancel) {
+      return;
+    }
+    if (result.errorCode) {
+      Alert.alert(
+        'Could not open the camera',
+        result.errorMessage ?? 'Something went wrong. Please try again.',
+      );
+      return;
+    }
+    const asset = result.assets?.[0];
+    if (!asset?.uri) {
+      return;
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const formData = new FormData();
+      // SAFETY: the RN FormData file-descriptor shape — same as the admin
+      // directory's upload; no RN-specific FormData types ship with this
+      // project to express it more precisely.
+      formData.append('photo', {
+        uri: asset.uri,
+        name: asset.fileName ?? 'photo.jpg',
+        type: asset.type ?? 'image/jpeg',
+      });
+      await apiRequest(`/shops/${shopId}/photos`, {
+        method: 'POST',
+        body: formData,
+        idempotencyKey: generateIdempotencyKey(),
+      });
+      await load();
+      // Only after the first upload succeeds, so "tap the dashed pill"
+      // reads as one action rather than two.
+      setPhotoSheetShopId(shopId);
+    } catch {
+      Alert.alert(
+        'Could not add the photo',
+        'Check your connection and try again.',
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
   // Whether a day is already on screen, read through a ref so `load` keeps a
   // stable identity. Deriving this from `data` instead would make `load`
   // change on every successful fetch, and `useFocusEffect` would then re-run
@@ -266,6 +369,13 @@ export function TodaysBeatScreen() {
   );
 
   const assignment = data?.assignment ?? null;
+  /**
+   * Resolved from the CURRENT day on every render: after an upload the day
+   * is reloaded, and a sheet holding the old row would keep showing the
+   * photo list as it was before the one just taken.
+   */
+  const photoSheetStop =
+    assignment?.stops.find((stop) => stop.shop.id === photoSheetShopId) ?? null;
   const state: BeatState = assignment?.state ?? 'NOT_STARTED';
   const startedAt = assignment?.startedAt
     ? new Date(assignment.startedAt)
@@ -627,11 +737,25 @@ export function TodaysBeatScreen() {
                   });
                 }
               }}
+              onPhotoPress={() => openPhotos(stop)}
               stop={stop}
+              uploadingPhoto={uploadingPhoto}
             />
           ))}
         </View>
       </ScrollView>
+
+      {photoSheetStop ? (
+        <ShopPhotosSheet
+          canAddPhoto={photoSheetStop.shop.photos.length < MAX_SHOP_PHOTOS}
+          onAddPhoto={() => void addPhoto(photoSheetStop.shop.id)}
+          onClose={() => setPhotoSheetShopId(null)}
+          photos={photoSheetStop.shop.photos}
+          shopCode={photoSheetStop.shop.id.slice(0, 8)}
+          shopName={photoSheetStop.shop.name}
+          visible
+        />
+      ) : null}
 
       <ExecutiveBottomNav
         active="Today"
@@ -1068,10 +1192,15 @@ function StopRow({
   stop,
   locked,
   onPress,
+  onPhotoPress,
+  uploadingPhoto,
 }: {
   stop: Stop;
   locked: boolean;
   onPress: () => void;
+  onPhotoPress: () => void;
+  /** Dims the pill while an upload is in flight, so a second tap is visibly pointless. */
+  uploadingPhoto: boolean;
 }) {
   const isExtra = stop.source !== 'PLAN';
   const statusChip =
@@ -1144,19 +1273,47 @@ function StopRow({
           {stop.shop.addressLine ?? ''}
         </Text>
 
-        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-          <Chip
-            bg={pinOk ? CHIP_PIN_OK_BG : CHIP_PIN_MISSING_BG}
-            fg={pinOk ? CHIP_PIN_OK_FG : CHIP_PIN_MISSING_FG}
-            label={pinOk ? 'Pin saved' : 'No pin yet — capture first'}
-          />
-          {/* Until visit history exists this is always the design's own
-              "First visit" wording, which is literally true today. */}
-          <Chip
-            bg={CHIP_NEUTRAL_BG}
-            fg="#3A4353"
-            label={stop.previousOutcome ?? 'First visit'}
-          />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              gap: 6,
+              flexWrap: 'wrap',
+              flexShrink: 1,
+            }}
+          >
+            <Chip
+              bg={pinOk ? CHIP_PIN_OK_BG : CHIP_PIN_MISSING_BG}
+              fg={pinOk ? CHIP_PIN_OK_FG : CHIP_PIN_MISSING_FG}
+              label={pinOk ? 'Pin saved' : 'No pin yet — capture first'}
+            />
+            {/* Until visit history exists this is always the design's own
+                "First visit" wording, which is literally true today. */}
+            <Chip
+              bg={CHIP_NEUTRAL_BG}
+              fg="#3A4353"
+              label={stop.previousOutcome ?? 'First visit'}
+            />
+          </View>
+          {/*
+            The design's photo pill, on the trailing edge of the card's last
+            row exactly as board "Shop list · tap photo icon" places it —
+            filled with a count when the shop has photos, dashed "+ Photo"
+            when it has none.
+
+            Deliberately live even when the row is `locked`. The row is
+            disabled outside a RUNNING beat because an OUTCOME cannot be
+            recorded then; a photo of a shopfront is not an outcome, carries
+            no measurement, and an executive who walks past a shop before
+            starting the beat should still be able to add one.
+          */}
+          <View style={{ opacity: uploadingPhoto ? 0.5 : 1 }}>
+            <ShopPhotoPill
+              count={stop.shop.photos.length}
+              onPress={onPhotoPress}
+              shopName={stop.shop.name}
+            />
+          </View>
         </View>
       </View>
     </Pressable>

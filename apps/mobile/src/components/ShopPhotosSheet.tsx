@@ -10,13 +10,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { resolveFileUrl } from '../../api/client';
-import {
-  OutlineIcon,
-  type IconShape,
-} from '../../components/icons/OutlineIcon';
+import { resolveFileUrl } from '../api/client';
+import { OutlineIcon, type IconShape } from './icons/OutlineIcon';
 
 /**
+ * Lives in `components/`, not under `features/admin/`, because both sides of
+ * the product show a shop's photos now: the Company Admin's directory and
+ * the executive's own beat list, which carries the same pill on every stop.
+ *
  * The shop-photos bottom sheet and its full-screen viewer, from
  * `docs/ui-design/Shop_Photos_UX.html` — boards "Shop photos bottom sheet"
  * ("Popup alternative · bottom sheet") and "Full-screen shop photo viewer".

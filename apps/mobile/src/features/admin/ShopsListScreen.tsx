@@ -32,7 +32,10 @@ import {
 } from '../../lib/permissions';
 import type { AdminStackParamList } from '../../navigation/RootNavigator';
 import { BG, BLUE, BORDER, INK, LABEL, MUTED } from './adminDesign';
-import { ShopPhotoPill, ShopPhotosSheet } from './ShopPhotosSheet';
+import {
+  ShopPhotoPill,
+  ShopPhotosSheet,
+} from '../../components/ShopPhotosSheet';
 
 /**
  * PRD §4 screen 4.8 ("Shops · list"). Layout/colors/icons below are taken
