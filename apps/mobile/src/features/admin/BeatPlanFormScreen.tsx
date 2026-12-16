@@ -505,6 +505,7 @@ export function BeatPlanFormScreen() {
                 >
                   <Text
                     style={{
+                      flexShrink: 0,
                       fontFamily: 'monospace',
                       fontSize: 13,
                       color: MUTED,
@@ -513,42 +514,75 @@ export function BeatPlanFormScreen() {
                   >
                     {String(index + 1).padStart(2, '0')}
                   </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      flexGrow: 1,
-                      fontSize: 14,
-                      fontWeight: '600',
-                      color: INK,
-                    }}
-                  >
-                    {shop.name}
-                  </Text>
+                  {/*
+                    Name and pin chip share one WRAPPING box, and the box is
+                    the only thing in the row allowed to shrink.
+
+                    The board's row is `flex-grow: 1` on the name and nothing
+                    else, which works in a browser because CSS flex items
+                    shrink by default — React Native's default is
+                    `flexShrink: 0`, so the port kept its full intrinsic
+                    width and pushed the controls off the right edge. A real
+                    beat is full of names like "Shri Sathya Narayana
+                    Textiles", and the admin lost the down arrow and the
+                    remove button on exactly those rows: the two controls
+                    they need to fix an order are the two that disappear.
+
+                    Wrapping rather than truncating, because this list is how
+                    an admin tells two similar shops apart — "Lakshmi
+                    Narayana Text…" and "Lakshmi Narayana Tex…" are the same
+                    row to read. A short name keeps the chip beside it,
+                    exactly as the board draws it; a long one takes the width
+                    it needs and the chip drops under it.
+                  */}
                   <View
                     style={{
-                      height: 22,
-                      paddingHorizontal: 8,
-                      borderRadius: 999,
+                      flexGrow: 1,
+                      flexShrink: 1,
+                      flexDirection: 'row',
+                      flexWrap: 'wrap',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: chip.bg,
+                      gap: 8,
+                      paddingVertical: 8,
                     }}
                   >
                     <Text
                       style={{
-                        fontSize: 11,
-                        fontWeight: '700',
-                        color: chip.fg,
+                        flexShrink: 1,
+                        fontSize: 14,
+                        fontWeight: '600',
+                        color: INK,
                       }}
                     >
-                      {chip.label}
+                      {shop.name}
                     </Text>
+                    <View
+                      style={{
+                        height: 22,
+                        paddingHorizontal: 8,
+                        borderRadius: 999,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: chip.bg,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          color: chip.fg,
+                        }}
+                      >
+                        {chip.label}
+                      </Text>
+                    </View>
                   </View>
                   <Pressable
                     accessibilityLabel={`Move ${shop.name} up`}
                     disabled={index === 0}
                     onPress={() => moveShop(index, -1)}
                     style={{
+                      flexShrink: 0,
                       width: 32,
                       height: 44,
                       alignItems: 'center',
@@ -568,6 +602,7 @@ export function BeatPlanFormScreen() {
                     disabled={index === shops.length - 1}
                     onPress={() => moveShop(index, 1)}
                     style={{
+                      flexShrink: 0,
                       width: 32,
                       height: 44,
                       alignItems: 'center',
@@ -586,6 +621,7 @@ export function BeatPlanFormScreen() {
                     accessibilityLabel={`Remove ${shop.name}`}
                     onPress={() => removeShop(shop.id)}
                     style={{
+                      flexShrink: 0,
                       width: 32,
                       height: 44,
                       alignItems: 'center',
