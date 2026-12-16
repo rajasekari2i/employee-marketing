@@ -9,6 +9,7 @@ import {
 
 import type { TransactionClsStore } from '../../common/interceptors/transaction.interceptor';
 import { CompanyClock } from '../../infra/time/company-clock.service';
+import { FilesService } from '../files/files.service';
 import { haversineMetres } from '../visits/haversine';
 
 /** Own module-level, unextended Prisma client — same established pattern as `beat-plans.service.ts`. */
@@ -39,6 +40,23 @@ export interface StopView {
     // 006-visit-outcomes widened LocationStatus with PENDING_VERIFICATION —
     // a shop whose pin is captured but not yet approved.
     pinStatus: 'NONE' | 'APPROVED' | 'PENDING_VERIFICATION';
+    /**
+     * The shop's photos, same shape the admin directory returns — so the
+     * executive's row can carry the design's photo pill and open the same
+     * sheet without a second request per shop.
+     *
+     * URLs are signed per viewer, which is why this service needs
+     * `FilesService` at all: a photo URL minted for the Company Admin is
+     * not one the executive may use.
+     */
+    photos: Array<{
+      id: string;
+      /** `?thumb=1` — the pill's count row and the sheet's 64px strip. */
+      url: string;
+      /** Full size — the sheet's pager and the full-screen viewer. */
+      fullUrl: string;
+      createdAt: string;
+    }>;
   };
   previousOutcome: string | null;
 }
@@ -87,6 +105,9 @@ type StopRow = Prisma.AssignmentStopGetPayload<{
         latitude: true;
         longitude: true;
         locationStatus: true;
+        photos: {
+          select: { id: true; fileId: true; createdAt: true };
+        };
       };
     };
   };
@@ -145,6 +166,7 @@ export class AssignmentsService {
   constructor(
     private readonly cls: ClsService<TransactionClsStore>,
     private readonly clock: CompanyClock,
+    private readonly filesService: FilesService,
   ) {}
 
   private readonly stopSelect = {
@@ -162,6 +184,10 @@ export class AssignmentsService {
         latitude: true,
         longitude: true,
         locationStatus: true,
+        photos: {
+          orderBy: { sortOrder: 'asc' as const },
+          select: { id: true, fileId: true, createdAt: true },
+        },
       },
     },
   } as const;
@@ -258,7 +284,7 @@ export class AssignmentsService {
         )) ?? existing;
 
       return {
-        assignment: this.toView(row, businessDate),
+        assignment: this.toView(row, businessDate, { companyId, executiveId }),
         // 007-extra-shops: a plan-less day is now a real row, so that it can
         // be started and can hold extra stops (PRD FR-ASSIGN-10). The
         // no-beat card must still explain WHY the day is empty, so the
@@ -613,7 +639,10 @@ export class AssignmentsService {
       });
 
       return {
-        assignment: this.toView(created, businessDate),
+        assignment: this.toView(created, businessDate, {
+          companyId,
+          executiveId,
+        }),
         noBeatReason,
       };
     } catch (error) {
@@ -632,7 +661,10 @@ export class AssignmentsService {
         });
         if (winner) {
           return {
-            assignment: this.toView(winner, businessDate),
+            assignment: this.toView(winner, businessDate, {
+              companyId,
+              executiveId,
+            }),
             noBeatReason,
           };
         }
@@ -666,7 +698,10 @@ export class AssignmentsService {
     }
 
     if (row.status === 'RUNNING') {
-      return this.toView(row, this.toDateString(row.businessDate));
+      return this.toView(row, this.toDateString(row.businessDate), {
+        companyId,
+        executiveId,
+      });
     }
 
     const updated = await tx.dailyAssignment.update({
@@ -684,7 +719,10 @@ export class AssignmentsService {
       select: this.assignmentSelect,
     });
 
-    return this.toView(updated, this.toDateString(updated.businessDate));
+    return this.toView(updated, this.toDateString(updated.businessDate), {
+      companyId,
+      executiveId,
+    });
   }
 
   /**
@@ -713,7 +751,10 @@ export class AssignmentsService {
     }
 
     if (row.status === 'ENDED') {
-      return this.toView(row, this.toDateString(row.businessDate));
+      return this.toView(row, this.toDateString(row.businessDate), {
+        companyId,
+        executiveId,
+      });
     }
 
     const updated = await tx.dailyAssignment.update({
@@ -728,7 +769,10 @@ export class AssignmentsService {
       select: this.assignmentSelect,
     });
 
-    return this.toView(updated, this.toDateString(updated.businessDate));
+    return this.toView(updated, this.toDateString(updated.businessDate), {
+      companyId,
+      executiveId,
+    });
   }
 
   /**
@@ -768,7 +812,11 @@ export class AssignmentsService {
    * nearest-shop distance here, and for visit submission later — and dropped
    * at this boundary.
    */
-  private toView(row: AssignmentRow, businessDate: string): AssignmentView {
+  private toView(
+    row: AssignmentRow,
+    businessDate: string,
+    viewer: { companyId: string; executiveId: string },
+  ): AssignmentView {
     const ordered = this.orderStops(row.stops);
 
     const counts = {
@@ -806,6 +854,21 @@ export class AssignmentsService {
           name: stop.shop.name,
           addressLine: this.addressLine(stop.shop),
           pinStatus: stop.shop.locationStatus,
+          photos: stop.shop.photos.map((photo) => ({
+            id: photo.id,
+            url: this.filesService.signFileUrl(
+              photo.fileId,
+              viewer.executiveId,
+              viewer.companyId,
+              true,
+            ),
+            fullUrl: this.filesService.signFileUrl(
+              photo.fileId,
+              viewer.executiveId,
+              viewer.companyId,
+            ),
+            createdAt: photo.createdAt.toISOString(),
+          })),
         },
         // Null until visit history exists — the screen renders the design's
         // own "First visit" wording for it (research.md §8).

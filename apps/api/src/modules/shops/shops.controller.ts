@@ -111,8 +111,20 @@ export class ShopsController {
     );
   }
 
-  /** Multipart upload, mirroring `files.controller.ts`'s `uploadAvatar` route exactly (same `FileInterceptor`/`RequireIdempotencyKeyGuard` shape). */
-  @Roles('COMPANY_ADMIN')
+  /**
+   * Multipart upload, mirroring `files.controller.ts`'s `uploadAvatar` route
+   * exactly (same `FileInterceptor`/`RequireIdempotencyKeyGuard` shape).
+   *
+   * **A Marketing Executive may add one too.** They are the role standing in
+   * front of the shop — the admin photographing a shopfront from a desk is
+   * the unusual case, not the normal one — and the executive's own beat list
+   * now carries the design's photo pill on every stop.
+   *
+   * Adding only: `DELETE` below stays Company-Admin-only. Removing the
+   * photographic record of a shop is master-data work, and the executive has
+   * no screen that offers it.
+   */
+  @Roles('COMPANY_ADMIN', 'MARKETING_EXECUTIVE')
   @Post(':id/photos')
   @UseGuards(RequireIdempotencyKeyGuard)
   @Audited('shop.photo.add', 'Shop')
